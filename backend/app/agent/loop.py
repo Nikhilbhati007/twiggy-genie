@@ -109,10 +109,15 @@ async def run_genie_turn(
     started = time.perf_counter()
     session: GenieSession = session_store.get_or_create(user.id, session_id)
 
-    new_allergens = extract_allergens_from_text(user_message)
-    for allergen in new_allergens:
+    new_allergen_added = False
+    for allergen in extract_allergens_from_text(user_message):
         if allergen not in session.session_allergens:
             session.session_allergens.append(allergen)
+            new_allergen_added = True
+
+    if new_allergen_added:
+        # Invalidate any pre-allergy preview so unsafe cart items cannot be confirmed
+        session.pending_preview = None
 
     req_budget = extract_budget_from_text(user_message)
     if req_budget is not None:
@@ -168,9 +173,29 @@ async def run_genie_turn(
     if confirm_preview_id and prior_preview and confirm_preview_id == prior_preview.get("confirmation_id"):
         confirmed_this_turn = True
     elif prior_preview is not None and is_confirmation_reply(user_message):
-        confirmed_this_turn = True
-        if not resolved_acks and prior_preview.get("required_acknowledgements") and prior_preview.get("warned_once"):
-            resolved_acks = list(prior_preview["required_acknowledgements"])
+        req_acks = list(prior_preview.get("required_acknowledgements") or [])
+        if not req_acks:
+            confirmed_this_turn = True
+        elif not prior_preview.get("first_confirmed"):
+            # First confirmation acknowledged; require an explicit second confirmation turn
+            # for budget-exceeded / over-₹2,000 orders.
+            prior_preview["first_confirmed"] = True
+            reply = (
+                f"Confirmed once for ₹{prior_preview['total']}. "
+                f"Because this order requires extra acknowledgement ({', '.join(req_acks)}), "
+                "please say yes again to place the order."
+            )
+            session.history.append({"role": "user", "content": user_message})
+            session.history.append({"role": "assistant", "content": reply})
+            return AgentTurnResult(
+                reply=reply,
+                cart=initial_cart,
+                pending_preview=session.pending_preview,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            )
+        else:
+            confirmed_this_turn = True
+            resolved_acks = req_acks
 
     trace: list[dict[str, Any]] = []
     latest_cart = initial_cart
@@ -295,11 +320,12 @@ async def run_genie_turn(
                         tool_calls_count += 1
                         args = dict(tc.arguments)
 
-                        if tc.name == "search_restaurants" and session.session_allergens:
-                            args["exclude_allergens"] = list(
-                                dict.fromkeys((args.get("exclude_allergens") or []) + session.session_allergens)
-                            )
-                            if session.request_budget and args.get("max_price") is None:
+                        if tc.name == "search_restaurants":
+                            if session.session_allergens:
+                                args["exclude_allergens"] = list(
+                                    dict.fromkeys((args.get("exclude_allergens") or []) + session.session_allergens)
+                                )
+                            if session.request_budget is not None and args.get("max_price") is None:
                                 args["max_price"] = session.request_budget
 
                         blocked_by_session: dict[str, Any] | None = None
@@ -326,8 +352,51 @@ async def run_genie_turn(
                                             "reason": "; ".join(v.reasons),
                                         }
 
+                        # Enforce session allergens and session request budget on preview_order and place_order
+                        if tc.name in ("preview_order", "place_order") and blocked_by_session is None:
+                            with session_factory() as db:
+                                cart_check = cart_service.view_cart(
+                                    db,
+                                    user,
+                                    extra_allergens=session.session_allergens,
+                                    request_budget=session.request_budget,
+                                )
+                                if session.session_allergens and cart_check.get("items"):
+                                    for c_item in cart_check["items"]:
+                                        d = db.get(Dish, c_item["dish_id"])
+                                        r = db.get(Restaurant, d.restaurant_id) if d else None
+                                        if d and r:
+                                            v = evaluate_dish_policy(
+                                                user_diet=user.diet,
+                                                user_allergens=user.allergens,
+                                                dish_veg_type=d.veg_type,
+                                                dish_jain_friendly=d.jain_friendly,
+                                                dish_allergens=d.allergens,
+                                                restaurant_is_open=r.is_open,
+                                                restaurant_open_hours=r.open_hours,
+                                                extra_allergens=session.session_allergens,
+                                                check_open=True,
+                                            )
+                                            if not v.allowed:
+                                                blocked_by_session = {
+                                                    "ok": False,
+                                                    "code": v.code or "SESSION_ALLERGEN_CONFLICT",
+                                                    "reason": f"{d.name} in cart conflicts with session rules: {'; '.join(v.reasons)}",
+                                                }
+                                                break
+                                if (
+                                    blocked_by_session is None
+                                    and session.request_budget is not None
+                                    and cart_check.get("total", 0) > session.request_budget
+                                ):
+                                    blocked_by_session = {
+                                        "ok": False,
+                                        "code": "REQUEST_BUDGET_EXCEEDED",
+                                        "reason": f"Cart total ₹{cart_check['total']} exceeds your stated limit of ₹{session.request_budget}",
+                                    }
+
                         # Code-enforced confirmation gate: block place_order without prior-turn user confirmation
-                        if tc.name == "place_order" and not confirmed_this_turn:
+                        if tc.name == "place_order" and blocked_by_session is None and not confirmed_this_turn:
                             blocked_by_session = {
                                 "ok": False,
                                 "code": "USER_CONFIRMATION_REQUIRED",
@@ -352,10 +421,11 @@ async def run_genie_turn(
                             session.last_dish_id = args.get("dish_id")
                             session.last_restaurant_id = latest_cart.get("restaurant_id")
                             session.pending_preview = None
+                            confirmed_this_turn = False
                         elif tc.name == "view_cart":
                             latest_cart = res_data
                         elif tc.name == "preview_order" and res_data.get("ok"):
-                            res_data["warned_once"] = bool(res_data.get("required_acknowledgements"))
+                            res_data["first_confirmed"] = False
                             session.pending_preview = res_data
                         elif tc.name == "place_order" and res_data.get("ok"):
                             placed_order = res_data

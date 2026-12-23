@@ -3,14 +3,15 @@ import re
 from threading import Lock
 from typing import Any
 
-ALLERGEN_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(peanuts?|moongfali)\b|\bpeanuts?[\s-]*(?:allergy|free)\b", re.I), "peanut"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(dairy|milk|doodh|paneer|cheese|butter)\b|\bdairy[\s-]*(?:allergy|free)\b", re.I), "dairy"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(gluten|wheat|maida|atta)\b|\b(?:gluten|wheat)[\s-]*(?:allergy|free)\b", re.I), "gluten"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(shellfish|prawns?|shrimp|crab|jhinga)\b|\bshellfish[\s-]*(?:allergy|free)\b", re.I), "shellfish"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(soy|soya)\b|\bsoy[\s-]*(?:allergy|free)\b", re.I), "soy"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(tree[\s_-]?nuts?|nuts?|cashews?|almonds?|kaju|badam)\b|\btree[\s_-]?nut[\s-]*(?:allergy|free)\b", re.I), "tree_nut"),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(eggs?|anda|ande)\b|\begg[\s-]*(?:allergy|free)\b", re.I), "egg"),
+ALLERGEN_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(peanuts?|moongfali)\b|\bpeanuts?[\s-]*(?:allergy|free)\b", re.I), ["peanut"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(dairy|milk|doodh|paneer|cheese|butter)\b|\bdairy[\s-]*(?:allergy|free)\b", re.I), ["dairy"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(gluten|wheat|maida|atta)\b|\b(?:gluten|wheat)[\s-]*(?:allergy|free)\b", re.I), ["gluten"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(shellfish|prawns?|shrimp|crab|jhinga)\b|\bshellfish[\s-]*(?:allergy|free)\b", re.I), ["shellfish"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(soy|soya)\b|\bsoy[\s-]*(?:allergy|free)\b", re.I), ["soy"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(tree[\s_-]?nuts?|cashews?|almonds?|kaju|badam)\b|\btree[\s_-]?nut[\s-]*(?:allergy|free)\b", re.I), ["tree_nut"]),
+    (re.compile(r"(?<!tree[\s_-])(?<!tree)\bnuts?\b.*\b(allergy|free)\b|\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(?<!tree[\s_-])nuts?\b", re.I), ["peanut", "tree_nut"]),
+    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(eggs?|anda|ande)\b|\begg[\s-]*(?:allergy|free)\b", re.I), ["egg"]),
 ]
 
 BUDGET_PATTERNS: list[re.Pattern[str]] = [
@@ -21,8 +22,12 @@ BUDGET_PATTERNS: list[re.Pattern[str]] = [
 
 ETA_PATTERN = re.compile(r"(?:within|under|in)\s*(\d{1,3})\s*(?:min|mins|minutes)", re.I)
 
-CONFIRM_PATTERN = re.compile(
-    r"^\s*(yes|yep|yeah|confirm|confirmed|place it|place the order|go ahead|ok place|proceed|haan|haanji|ha|bilkul|chalo kar do|kar do|order kar do|theek hai)\b",
+CONFIRM_FULL_PATTERN = re.compile(
+    r"^\s*(?:yes(?:\s+(?:please|confirm|go ahead|place(?:\s+the)?\s+order))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok\s+place|proceed|haan|haanji|ha|bilkul|chalo\s+kar\s+do|(?:haan,?\s*)?(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
+    re.I,
+)
+CONFIRM_DISQUALIFIER_PATTERN = re.compile(
+    r"\b(but|except|change|make|add|remove|instead|also|plus|more|less|modify|edit|replace|without|no|not|par|lekin|magar)\b|\d+",
     re.I,
 )
 
@@ -85,9 +90,11 @@ session_store = SessionStore()
 
 def extract_allergens_from_text(text: str) -> list[str]:
     found: list[str] = []
-    for pattern, canonical in ALLERGEN_PATTERNS:
-        if pattern.search(text) and canonical not in found:
-            found.append(canonical)
+    for pattern, canonicals in ALLERGEN_PATTERNS:
+        if pattern.search(text):
+            for canonical in canonicals:
+                if canonical not in found:
+                    found.append(canonical)
     return found
 
 
@@ -109,7 +116,10 @@ def is_spicy_request(text: str) -> bool:
 
 
 def is_confirmation_reply(text: str) -> bool:
-    return bool(CONFIRM_PATTERN.search(text.strip()))
+    cleaned = text.strip()
+    if not cleaned or CONFIRM_DISQUALIFIER_PATTERN.search(cleaned):
+        return False
+    return bool(CONFIRM_FULL_PATTERN.match(cleaned))
 
 
 def is_vague_no_intent(text: str) -> bool:

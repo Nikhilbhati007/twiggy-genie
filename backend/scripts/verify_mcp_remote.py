@@ -24,7 +24,6 @@ async def run_smoke(base_url: str, eval_secret: str | None) -> None:
             f"{base}/api/eval/token",
             headers=headers,
             json={
-                "email": "mcp-smoke@twiggy.local",
                 "city": "Bengaluru",
                 "address": "MG Road Smoke Test",
                 "diet": "veg",

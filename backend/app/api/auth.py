@@ -1,3 +1,4 @@
+import secrets
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from app.services.auth import (
     issue_token,
     normalize_allergens,
     revoke_token,
+    validate_city,
     validate_diet,
     verify_password,
 )
@@ -37,6 +39,11 @@ class SignupRequest(BaseModel):
             raise ValueError("Invalid email address")
         return cleaned
 
+    @field_validator("city")
+    @classmethod
+    def _valid_city(cls, v: str) -> str:
+        return validate_city(v)
+
     @field_validator("diet")
     @classmethod
     def _valid_diet(cls, v: str) -> str:
@@ -61,6 +68,11 @@ class ProfileUpdateRequest(BaseModel):
     diet: str | None = None
     allergens: list[str] | None = None
     budget: int | None = Field(default=None, gt=0)
+
+    @field_validator("city")
+    @classmethod
+    def _valid_city(cls, v: str | None) -> str | None:
+        return validate_city(v) if v is not None else None
 
     @field_validator("diet")
     @classmethod
@@ -93,7 +105,7 @@ class AuthResponse(BaseModel):
 
 
 class EvalTokenRequest(BaseModel):
-    email: str = Field(default="eval@twiggy.local")
+    email: str | None = Field(default=None, max_length=255)
     city: str = Field(default="Bengaluru")
     address: str = Field(default="Eval Address")
     lat: float | None = None
@@ -101,6 +113,11 @@ class EvalTokenRequest(BaseModel):
     diet: str = Field(default="veg")
     allergens: list[str] = Field(default_factory=list)
     budget: int | None = Field(default=None, gt=0)
+
+    @field_validator("city")
+    @classmethod
+    def _valid_city(cls, v: str) -> str:
+        return validate_city(v)
 
     @field_validator("diet")
     @classmethod
@@ -206,38 +223,39 @@ def update_profile(
 
 @router.post("/api/eval/token", response_model=AuthResponse)
 def mint_eval_token(
-    payload: EvalTokenRequest,
+    payload: EvalTokenRequest | None = None,
     x_eval_secret: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     if settings.eval_admin_secret and x_eval_secret != settings.eval_admin_secret:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid eval admin secret")
-    email = payload.email.strip().lower()
-    user = db.scalar(select(User).where(User.email == email))
-    if user is None:
-        user = User(
-            email=email,
-            password_hash=hash_password("eval-only-non-interactive"),
-            city=payload.city,
-            address=payload.address,
-            lat=payload.lat,
-            lng=payload.lng,
-            diet=payload.diet,
-            allergens=payload.allergens,
-            budget=payload.budget,
-            is_eval=True,
-        )
-        db.add(user)
-        db.flush()
+    req = payload or EvalTokenRequest()
+    if req.email is not None:
+        clean_email = req.email.strip().lower()
+        existing = db.scalar(select(User).where(User.email == clean_email))
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot mint an eval token for an existing account",
+            )
+        eval_email = clean_email
     else:
-        user.city = payload.city
-        user.address = payload.address
-        user.lat = payload.lat
-        user.lng = payload.lng
-        user.diet = payload.diet
-        user.allergens = payload.allergens
-        user.budget = payload.budget
-        user.is_eval = True
+        eval_email = f"eval_{secrets.token_hex(8)}@twiggy.local"
+
+    user = User(
+        email=eval_email,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        city=req.city,
+        address=req.address,
+        lat=req.lat,
+        lng=req.lng,
+        diet=req.diet,
+        allergens=req.allergens,
+        budget=req.budget,
+        is_eval=True,
+    )
+    db.add(user)
+    db.flush()
     raw_token, token_row = issue_token(db, user, ttl_days=7)
     db.commit()
     db.refresh(user)

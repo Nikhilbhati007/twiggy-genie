@@ -11,6 +11,14 @@ from app.db.models import Token, User, utcnow
 _ph = PasswordHasher()
 
 VALID_DIETS = {"veg", "jain", "eggetarian", "nonveg"}
+VALID_CITIES = {
+    "bengaluru": "Bengaluru",
+    "chennai": "Chennai",
+    "delhi": "Delhi",
+    "hyderabad": "Hyderabad",
+    "mumbai": "Mumbai",
+    "pune": "Pune",
+}
 CANONICAL_ALLERGENS = {
     "dairy",
     "egg",
@@ -23,6 +31,19 @@ CANONICAL_ALLERGENS = {
 ALLERGEN_ALIASES = {
     "peanuts": "peanut",
 }
+ALLERGEN_MULTI_ALIASES = {
+    "nut": ["peanut", "tree_nut"],
+    "nuts": ["peanut", "tree_nut"],
+}
+
+
+def validate_city(city: str) -> str:
+    cleaned = city.strip().lower()
+    if cleaned not in VALID_CITIES:
+        raise ValueError(
+            f"Unsupported city '{city}'. Allowed cities: {sorted(VALID_CITIES.values())}"
+        )
+    return VALID_CITIES[cleaned]
 
 
 def normalize_allergen(raw: str) -> str:
@@ -41,10 +62,15 @@ def normalize_allergens(allergens: list[str] | None) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for item in allergens:
-        norm = normalize_allergen(item)
-        if norm not in seen:
-            seen.add(norm)
-            result.append(norm)
+        cleaned = item.strip().lower()
+        if cleaned in ALLERGEN_MULTI_ALIASES:
+            expanded = ALLERGEN_MULTI_ALIASES[cleaned]
+        else:
+            expanded = [normalize_allergen(item)]
+        for norm in expanded:
+            if norm not in seen:
+                seen.add(norm)
+                result.append(norm)
     return result
 
 
