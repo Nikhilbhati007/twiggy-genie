@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Navbar } from "@/components/Navbar";
 import {
   addUsualToCart,
+  cancelOrder,
   CartView,
   getCart,
   getProfile,
@@ -18,6 +19,7 @@ import {
   saveSessionAllergens,
   streamChat,
   ToolTraceStep,
+  trackOrder,
   UserProfile,
   UsualRestaurant,
 } from "@/lib/api";
@@ -27,6 +29,85 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   trace?: ToolTraceStep[];
+  metrics?: { tool_calls: number; latency_ms: number; cost_usd: number };
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  search_restaurants: "Searching restaurants",
+  get_menu: "Retrieving menu",
+  add_to_cart: "Modifying cart",
+  view_cart: "Syncing cart",
+  preview_order: "Generating order preview",
+  place_order: "Placing order",
+  track_order: "Checking order status",
+  cancel_order: "Cancelling order",
+};
+
+const ORDER_STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
+
+function formatToolArgs(args: Record<string, unknown>): string {
+  const entries = Object.entries(args || {}).filter(([, v]) => v !== null && v !== undefined);
+  if (entries.length === 0) return "no arguments";
+  return entries
+    .map(([k, v]) => `${k}=${Array.isArray(v) ? `[${v.join(", ")}]` : String(v)}`)
+    .join(" · ");
+}
+
+function ToolTraceTimeline({
+  trace,
+  defaultOpen = false,
+}: {
+  trace: ToolTraceStep[];
+  defaultOpen?: boolean;
+}) {
+  const hasBlocked = trace.some((t) => !t.ok);
+  return (
+    <details
+      open={defaultOpen || hasBlocked}
+      className="mt-2 w-full max-w-[90%] rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs shadow-sm"
+    >
+      <summary className="flex cursor-pointer items-center justify-between font-semibold text-zinc-700">
+        <span>
+          Tool execution trace ({trace.length} MCP call{trace.length > 1 ? "s" : ""})
+        </span>
+        {hasBlocked && (
+          <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+            Policy guard triggered
+          </span>
+        )}
+      </summary>
+      <div className="mt-2 space-y-2 border-l-2 border-zinc-200 pl-3">
+        {trace.map((t) => (
+          <div
+            key={`${t.step}-${t.tool}`}
+            className={`rounded-lg border px-2.5 py-2 ${
+              t.ok ? "border-emerald-200 bg-emerald-50/50" : "border-red-200 bg-red-50/60"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-zinc-900">
+                #{t.step} {TOOL_LABELS[t.tool] || t.tool}{" "}
+                <code className="rounded bg-white/80 px-1 py-0.5 text-[10px] font-normal text-zinc-600">
+                  {t.tool}
+                </code>
+              </span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  t.ok ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                }`}
+              >
+                {t.ok ? "OK" : "BLOCKED"}
+              </span>
+            </div>
+            <div className="mt-1 font-mono text-[10px] text-zinc-500">
+              {formatToolArgs(t.args)}
+            </div>
+            <div className="mt-1 text-zinc-800">{t.summary}</div>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
 }
 
 export default function GenieChatPage() {
@@ -34,12 +115,14 @@ export default function GenieChatPage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [cart, setCart] = useState<CartView | null>(null);
   const [usuals, setUsuals] = useState<UsualRestaurant[]>([]);
+  const [bootLoading, setBootLoading] = useState(true);
+  const [syncingCart, setSyncingCart] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
       content:
-        'Hi! Tell me what you feel like eating (e.g. "Something spicy under ₹300 within 30 minutes, no peanuts"). I’ll check all diet, allergen, and open-hours rules before adding anything.',
+        'Hi! Tell me what you feel like eating (e.g. "Something spicy under ₹300 within 30 minutes, no peanuts"). I’ll check all diet, allergen, budget, and open-hours rules via /mcp before adding anything.',
     },
   ]);
   const [input, setInput] = useState("");
@@ -49,10 +132,26 @@ export default function GenieChatPage() {
   const [acksChecked, setAcksChecked] = useState<Record<string, boolean>>({});
   const [allergenOffer, setAllergenOffer] = useState<string[]>([]);
   const [latestOrder, setLatestOrder] = useState<OrderRecord | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const syncCartFromBackend = useCallback(async () => {
+    setSyncingCart(true);
+    try {
+      const freshCart = await getCart();
+      setCart(freshCart);
+    } catch {
+      // keep existing error handling for active calls
+    } finally {
+      setSyncingCart(false);
+    }
+  }, []);
+
   const refreshState = useCallback(async () => {
-    const [c, u] = await Promise.all([getCart(), getUsuals().catch(() => ({ has_history: false, restaurants: [] }))]);
+    const [c, u] = await Promise.all([
+      getCart(),
+      getUsuals().catch(() => ({ has_history: false, restaurants: [] })),
+    ]);
     setCart(c);
     setUsuals(u.restaurants || []);
   }, []);
@@ -67,8 +166,33 @@ export default function GenieChatPage() {
         setUser(prof);
         return refreshState();
       })
-      .catch(() => router.push("/auth"));
+      .catch(() => router.push("/auth"))
+      .finally(() => setBootLoading(false));
   }, [router, refreshState]);
+
+  // Keep cart synced with backend whenever user returns to this tab
+  useEffect(() => {
+    const onFocus = () => {
+      if (getStoredToken()) {
+        syncCartFromBackend();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [syncCartFromBackend]);
+
+  // Poll live order status right inside Chat & Cart once an order is placed
+  useEffect(() => {
+    if (!latestOrder || latestOrder.status === "DELIVERED" || latestOrder.status === "CANCELLED") {
+      return;
+    }
+    const timer = setInterval(() => {
+      trackOrder(latestOrder.order_id)
+        .then((fresh) => setLatestOrder(fresh))
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [latestOrder]);
 
   async function sendMessage(text: string) {
     const trimmed = text.trim();
@@ -82,6 +206,7 @@ export default function GenieChatPage() {
     setMessages((prev) => [...prev, userMsg]);
 
     const collectedTrace: ToolTraceStep[] = [];
+    let turnMetrics: { tool_calls: number; latency_ms: number; cost_usd: number } | undefined;
     try {
       await streamChat(
         { message: trimmed, session_id: "web" },
@@ -102,6 +227,9 @@ export default function GenieChatPage() {
             setPendingPreview(null);
           },
           onAllergenOffer: (list) => setAllergenOffer(list),
+          onDone: (metrics) => {
+            turnMetrics = metrics;
+          },
           onMessage: ({ reply }) => {
             setMessages((prev) => [
               ...prev,
@@ -110,16 +238,29 @@ export default function GenieChatPage() {
                 role: "assistant",
                 content: reply,
                 trace: collectedTrace.length > 0 ? [...collectedTrace] : undefined,
+                metrics: turnMetrics,
               },
             ]);
           },
         }
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send message");
+      const msg = err instanceof Error ? err.message : "Failed to reach Genie backend";
+      setError(msg);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          role: "assistant",
+          content: `Request could not be completed: ${msg}`,
+          trace: collectedTrace.length > 0 ? [...collectedTrace] : undefined,
+        },
+      ]);
     } finally {
       setLiveTrace([]);
       setSending(false);
+      // Always re-sync cart from backend after every turn
+      await syncCartFromBackend();
     }
   }
 
@@ -138,7 +279,7 @@ export default function GenieChatPage() {
     try {
       await streamChat(
         {
-          message: "yes, confirm order",
+          message: "yes",
           session_id: "web",
           confirm_preview_id: pendingPreview.confirmation_id,
           acknowledgements: selectedAcks,
@@ -172,22 +313,28 @@ export default function GenieChatPage() {
     } finally {
       setLiveTrace([]);
       setSending(false);
+      await syncCartFromBackend();
     }
   }
 
   async function handleCartQty(dishId: string, quantity: number) {
     setError(null);
+    setSyncingCart(true);
     try {
       const updated = await mutateCartItem(dishId, Math.max(0, quantity), "set");
       setCart(updated);
       setPendingPreview(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Cart update failed");
+      await syncCartFromBackend();
+    } finally {
+      setSyncingCart(false);
     }
   }
 
   async function handleManualPreview() {
     setError(null);
+    setSyncingCart(true);
     try {
       const prev = await previewOrderApi();
       setPendingPreview(prev);
@@ -196,11 +343,14 @@ export default function GenieChatPage() {
       setAcksChecked(initAcks);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Preview failed");
+    } finally {
+      setSyncingCart(false);
     }
   }
 
   async function handleOrderUsual(restaurantId?: string) {
     setError(null);
+    setSyncingCart(true);
     try {
       const res = await addUsualToCart(restaurantId);
       setCart(res.cart);
@@ -218,6 +368,22 @@ export default function GenieChatPage() {
       ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load usual order");
+    } finally {
+      setSyncingCart(false);
+    }
+  }
+
+  async function handleCancelLatestOrder() {
+    if (!latestOrder || !latestOrder.cancellable || cancellingOrder) return;
+    setCancellingOrder(true);
+    setError(null);
+    try {
+      const updated = await cancelOrder(latestOrder.order_id);
+      setLatestOrder(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel order");
+    } finally {
+      setCancellingOrder(false);
     }
   }
 
@@ -232,37 +398,46 @@ export default function GenieChatPage() {
     }
   }
 
+  const stageIdx = latestOrder
+    ? ORDER_STAGES.indexOf(latestOrder.status as (typeof ORDER_STAGES)[number])
+    : -1;
+
   return (
     <div className="min-h-screen">
       <Navbar user={user} />
 
       <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-3">
-        {/* Left/Center: Genie Chat + G1 Readable Tool Trace */}
+        {/* Left/Center: Genie Chat + Transparent MCP Tool Execution */}
         <section className="flex h-[calc(100vh-8rem)] flex-col rounded-2xl border border-zinc-200 bg-white shadow-sm lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3">
             <div>
               <h1 className="text-sm font-bold text-zinc-900">Genie Concierge</h1>
-              <p className="text-xs text-zinc-500">Calls /mcp tools with your token & policy rules</p>
+              <p className="text-xs text-zinc-500">
+                Live MCP tool transparency · policy rules enforced server-side
+              </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => sendMessage("Something spicy under ₹300 within 30 minutes")}
-                className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-800 hover:bg-orange-100"
+                disabled={sending || bootLoading}
+                className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-800 hover:bg-orange-100 disabled:opacity-50"
               >
                 Spicy under ₹300
               </button>
               <button
                 type="button"
-                onClick={() => sendMessage("Bhai kuch teekha veg aur bina peanuts ke 400 ke andar bhej do")}
-                className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                onClick={() =>
+                  sendMessage("Bhai kuch teekha veg aur bina peanuts ke 400 ke andar bhej do")
+                }
+                disabled={sending || bootLoading}
+                className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
               >
                 Hinglish sample
               </button>
             </div>
           </div>
 
-          {/* Session Allergen Offer Banner */}
           {allergenOffer.length > 0 && (
             <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
               <span>
@@ -285,85 +460,118 @@ export default function GenieChatPage() {
             </div>
           )}
 
-          {/* Chat Messages */}
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
-              >
-                <div
-                  className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
-                    m.role === "user"
-                      ? "bg-orange-600 text-white"
-                      : "border border-zinc-200 bg-zinc-50 text-zinc-900"
-                  }`}
-                >
-                  {m.content}
-                </div>
-
-                {/* G1: Readable Tool Trace */}
-                {m.trace && m.trace.length > 0 && (
-                  <details className="mt-1.5 w-full max-w-[85%] rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs">
-                    <summary className="cursor-pointer font-semibold text-zinc-700">
-                      Tool trace ({m.trace.length} MCP call{m.trace.length > 1 ? "s" : ""})
-                    </summary>
-                    <div className="mt-2 space-y-1.5">
-                      {m.trace.map((t) => (
-                        <div
-                          key={t.step}
-                          className={`rounded-lg border px-2.5 py-1.5 ${
-                            t.ok ? "border-emerald-200 bg-emerald-50/50" : "border-red-200 bg-red-50/50"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between font-mono text-[11px]">
-                            <span className="font-semibold text-zinc-800">
-                              #{t.step} {t.tool}
-                            </span>
-                            <span className={t.ok ? "text-emerald-700" : "text-red-700"}>
-                              {t.ok ? "OK" : "BLOCKED"}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 text-zinc-700">{t.summary}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                )}
+            {bootLoading ? (
+              <div className="py-12 text-center text-sm text-zinc-500">
+                Loading your profile and syncing cart…
               </div>
-            ))}
+            ) : (
+              messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
+                >
+                  <div
+                    className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+                      m.role === "user"
+                        ? "bg-orange-600 text-white"
+                        : "border border-zinc-200 bg-zinc-50 text-zinc-900"
+                    }`}
+                  >
+                    {m.content}
+                  </div>
+                  {m.trace && m.trace.length > 0 && <ToolTraceTimeline trace={m.trace} />}
+                  {m.metrics && m.metrics.tool_calls > 0 && (
+                    <div className="mt-1 text-[10px] text-zinc-400">
+                      {m.metrics.tool_calls} tool call{m.metrics.tool_calls > 1 ? "s" : ""} ·{" "}
+                      {m.metrics.latency_ms} ms
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
 
             {sending && (
-              <div className="space-y-1.5 rounded-xl border border-orange-200 bg-orange-50/60 p-3 text-xs">
-                <div className="font-semibold text-orange-900">Genie is working...</div>
-                {liveTrace.map((t) => (
-                  <div key={t.step} className="text-zinc-700">
-                    #{t.step} <code>{t.tool}</code> — {t.summary}
+              <div className="space-y-2 rounded-xl border border-orange-200 bg-orange-50/70 p-3 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-orange-900">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-orange-600" />
+                  Genie is executing MCP tools…
+                </div>
+                {liveTrace.length === 0 ? (
+                  <div className="text-zinc-600">Planning next step…</div>
+                ) : (
+                  <div className="space-y-1">
+                    {liveTrace.map((t) => (
+                      <div key={t.step} className="flex items-center justify-between text-zinc-800">
+                        <span>
+                          #{t.step} <strong>{TOOL_LABELS[t.tool] || t.tool}</strong> — {t.summary}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            t.ok ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"
+                          }`}
+                        >
+                          {t.ok ? "OK" : "BLOCKED"}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
 
             {latestOrder && (
-              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                <span>
-                  Order <strong>{latestOrder.order_id}</strong> is <strong>{latestOrder.status}</strong> (ETA{" "}
-                  {latestOrder.eta_minutes} min).
-                </span>
-                <Link href="/orders" className="font-semibold text-emerald-800 underline">
-                  Track order →
-                </Link>
+              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Order <strong>{latestOrder.order_id}</strong> ·{" "}
+                    <strong>{latestOrder.status}</strong> (ETA {latestOrder.eta_minutes} min)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {latestOrder.cancellable && (
+                      <button
+                        onClick={handleCancelLatestOrder}
+                        disabled={cancellingOrder}
+                        className="rounded border border-red-300 bg-white px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {cancellingOrder ? "Cancelling…" : "Cancel"}
+                      </button>
+                    )}
+                    <Link href="/orders" className="font-semibold text-emerald-800 underline">
+                      Track order →
+                    </Link>
+                  </div>
+                </div>
+                {latestOrder.status !== "CANCELLED" && (
+                  <div className="grid grid-cols-5 gap-1">
+                    {ORDER_STAGES.map((stage, idx) => (
+                      <div
+                        key={stage}
+                        title={stage}
+                        className={`h-1.5 rounded-full ${
+                          stageIdx >= idx ? "bg-emerald-600" : "bg-emerald-200"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {error && (
-            <div className="mx-4 mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-              {error}
+            <div className="mx-4 mb-2 flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="font-semibold text-red-800 hover:underline"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
-          {/* Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -371,7 +579,12 @@ export default function GenieChatPage() {
             }}
             className="flex gap-2 border-t border-zinc-100 p-3"
           >
+            <label htmlFor="chat-input" className="sr-only">
+              Ask Genie
+            </label>
             <input
+              id="chat-input"
+              name="message"
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -380,17 +593,16 @@ export default function GenieChatPage() {
             />
             <button
               type="submit"
-              disabled={sending || !input.trim()}
+              disabled={sending || bootLoading || !input.trim()}
               className="rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
             >
-              Send
+              {sending ? "Working…" : "Send"}
             </button>
           </form>
         </section>
 
-        {/* Right Column: G2 Usuals + Live Cart + Confirmation Card */}
+        {/* Right Column: G2 Usuals + Backend-Synced Live Cart + Confirmation Card */}
         <aside className="space-y-4">
-          {/* G2: Usual Order */}
           {usuals.length > 0 && (
             <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
@@ -405,31 +617,50 @@ export default function GenieChatPage() {
                 </div>
                 <button
                   onClick={() => handleOrderUsual(usuals[0].restaurant_id)}
-                  disabled={usuals[0].safe_items.length === 0}
+                  disabled={usuals[0].safe_items.length === 0 || syncingCart}
                   className="mt-2.5 w-full rounded-lg bg-zinc-900 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
                 >
-                  Add usual to cart
+                  {syncingCart ? "Syncing…" : "Add usual to cart"}
                 </button>
               </div>
             </div>
           )}
 
-          {/* Live Cart */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-zinc-900">Live Cart</h2>
-              {cart?.eta_minutes != null && (
-                <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
-                  ETA {cart.eta_minutes} min
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-zinc-900">Live Cart</h2>
+                {syncingCart && (
+                  <span className="text-[10px] font-medium text-orange-600">Syncing…</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {cart?.eta_minutes != null && (
+                  <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
+                    ETA {cart.eta_minutes} min
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={syncCartFromBackend}
+                  disabled={syncingCart}
+                  className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:underline disabled:opacity-40"
+                >
+                  Sync
+                </button>
+              </div>
             </div>
 
-            {!cart || cart.items.length === 0 ? (
+            {bootLoading ? (
+              <p className="mt-3 text-xs text-zinc-500">Syncing cart from backend…</p>
+            ) : !cart || cart.items.length === 0 ? (
               <p className="mt-3 text-xs text-zinc-500">Your cart is empty.</p>
             ) : (
               <div className="mt-3 space-y-3">
-                <div className="text-xs font-medium text-zinc-600">{cart.restaurant_name}</div>
+                <div className="flex items-center justify-between text-xs text-zinc-600">
+                  <span className="font-medium">{cart.restaurant_name}</span>
+                  <span className="font-mono text-[10px] text-zinc-400">v{cart.version}</span>
+                </div>
                 <div className="divide-y divide-zinc-100">
                   {cart.items.map((item) => (
                     <div key={item.dish_id} className="flex items-center justify-between py-2 text-xs">
@@ -440,14 +671,18 @@ export default function GenieChatPage() {
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => handleCartQty(item.dish_id, item.quantity - 1)}
-                          className="h-6 w-6 rounded border border-zinc-300 font-bold hover:bg-zinc-100"
+                          disabled={syncingCart}
+                          aria-label={`Decrease ${item.name} quantity`}
+                          className="h-6 w-6 rounded border border-zinc-300 font-bold hover:bg-zinc-100 disabled:opacity-40"
                         >
                           -
                         </button>
                         <span className="w-5 text-center font-semibold">{item.quantity}</span>
                         <button
                           onClick={() => handleCartQty(item.dish_id, item.quantity + 1)}
-                          className="h-6 w-6 rounded border border-zinc-300 font-bold hover:bg-zinc-100"
+                          disabled={syncingCart}
+                          aria-label={`Increase ${item.name} quantity`}
+                          className="h-6 w-6 rounded border border-zinc-300 font-bold hover:bg-zinc-100 disabled:opacity-40"
                         >
                           +
                         </button>
@@ -472,16 +707,16 @@ export default function GenieChatPage() {
                 {!pendingPreview && (
                   <button
                     onClick={handleManualPreview}
-                    className="w-full rounded-xl bg-orange-600 py-2 text-xs font-semibold text-white hover:bg-orange-700"
+                    disabled={syncingCart}
+                    className="w-full rounded-xl bg-orange-600 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
                   >
-                    Preview Order
+                    {syncingCart ? "Generating preview…" : "Preview Order"}
                   </button>
                 )}
               </div>
             )}
           </div>
 
-          {/* Pending Preview Confirmation Card */}
           {pendingPreview && (
             <div className="rounded-2xl border-2 border-orange-500 bg-white p-4 shadow-sm">
               <h3 className="text-sm font-bold text-zinc-900">Confirm Your Order</h3>
@@ -518,7 +753,7 @@ export default function GenieChatPage() {
                 disabled={sending}
                 className="mt-3 w-full rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                {sending ? "Placing order..." : "Confirm & Place Order"}
+                {sending ? "Placing order…" : "Confirm & Place Order"}
               </button>
             </div>
           )}

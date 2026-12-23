@@ -24,6 +24,7 @@ export default function ProfilePage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!getStoredToken()) {
@@ -39,7 +40,8 @@ export default function ProfilePage() {
         setAllergens(prof.allergens);
         setBudget(prof.budget ? String(prof.budget) : "");
       })
-      .catch(() => router.push("/auth"));
+      .catch(() => router.push("/auth"))
+      .finally(() => setLoading(false));
   }, [router]);
 
   function toggleAllergen(item: string) {
@@ -81,10 +83,16 @@ export default function ProfilePage() {
           </p>
 
           <form onSubmit={onSave} className="mt-6 space-y-4">
+            {loading ? (
+              <div className="py-8 text-center text-sm text-zinc-500">Loading your profile…</div>
+            ) : (
+              <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">City</label>
+                <label htmlFor="prof-city" className="mb-1 block text-xs font-medium text-zinc-700">City</label>
                 <select
+                  id="prof-city"
+                  name="city"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
@@ -97,8 +105,10 @@ export default function ProfilePage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">Diet</label>
+                <label htmlFor="prof-diet" className="mb-1 block text-xs font-medium text-zinc-700">Diet</label>
                 <select
+                  id="prof-diet"
+                  name="diet"
                   value={diet}
                   onChange={(e) => setDiet(e.target.value)}
                   className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
@@ -113,8 +123,10 @@ export default function ProfilePage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-700">Delivery Address</label>
+              <label htmlFor="prof-address" className="mb-1 block text-xs font-medium text-zinc-700">Delivery Address</label>
               <input
+                id="prof-address"
+                name="address"
                 type="text"
                 required
                 value={address}
@@ -124,10 +136,12 @@ export default function ProfilePage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-700">
+              <label htmlFor="prof-budget" className="mb-1 block text-xs font-medium text-zinc-700">
                 Default Budget (₹, leave blank for no profile limit)
               </label>
               <input
+                id="prof-budget"
+                name="budget"
                 type="number"
                 min={1}
                 value={budget}
@@ -137,7 +151,7 @@ export default function ProfilePage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-xs font-medium text-zinc-700">Blocked Allergens</label>
+              <span className="mb-2 block text-xs font-medium text-zinc-700">Blocked Allergens</span>
               <div className="flex flex-wrap gap-2">
                 {CANONICAL_ALLERGENS.map((item) => {
                   const active = allergens.includes(item);
@@ -177,6 +191,8 @@ export default function ProfilePage() {
             >
               {saving ? "Saving..." : "Save Profile"}
             </button>
+              </>
+            )}
           </form>
         </div>
       </main>

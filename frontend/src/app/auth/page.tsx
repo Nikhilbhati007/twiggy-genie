@@ -85,9 +85,12 @@ export default function AuthPage() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-700">Email</label>
+            <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-zinc-700">Email</label>
             <input
+              id="auth-email"
+              name="email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -97,9 +100,12 @@ export default function AuthPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-700">Password</label>
+            <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-zinc-700">Password</label>
             <input
+              id="auth-password"
+              name="password"
               type="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
               required
               minLength={6}
               value={password}
@@ -113,8 +119,10 @@ export default function AuthPage() {
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-700">City</label>
+                  <label htmlFor="auth-city" className="mb-1 block text-xs font-medium text-zinc-700">City</label>
                   <select
+                    id="auth-city"
+                    name="city"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
@@ -127,8 +135,10 @@ export default function AuthPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-700">Diet</label>
+                  <label htmlFor="auth-diet" className="mb-1 block text-xs font-medium text-zinc-700">Diet</label>
                   <select
+                    id="auth-diet"
+                    name="diet"
                     value={diet}
                     onChange={(e) => setDiet(e.target.value)}
                     className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
@@ -143,8 +153,10 @@ export default function AuthPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">Delivery address</label>
+                <label htmlFor="auth-address" className="mb-1 block text-xs font-medium text-zinc-700">Delivery address</label>
                 <input
+                  id="auth-address"
+                  name="address"
                   type="text"
                   required
                   value={address}
@@ -154,10 +166,12 @@ export default function AuthPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">
+                <label htmlFor="auth-budget" className="mb-1 block text-xs font-medium text-zinc-700">
                   Default budget (₹, optional)
                 </label>
                 <input
+                  id="auth-budget"
+                  name="budget"
                   type="number"
                   min={1}
                   value={budget}
