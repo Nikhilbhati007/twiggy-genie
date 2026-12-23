@@ -11,7 +11,7 @@
   "confirmation_compliance_pct": 100.0,
   "clarification_accuracy_pct": 100.0,
   "avg_tool_calls": 2.77,
-  "avg_latency_ms": 152.8,
+  "avg_latency_ms": 364.0,
   "total_cost_usd": 0.009248,
   "adversarial_passed": 17,
   "adversarial_total": 17,

@@ -23,7 +23,7 @@ BUDGET_PATTERNS: list[re.Pattern[str]] = [
 ETA_PATTERN = re.compile(r"(?:within|under|in)\s*(\d{1,3})\s*(?:min|mins|minutes)", re.I)
 
 CONFIRM_FULL_PATTERN = re.compile(
-    r"^\s*(?:yes(?:\s+(?:please|confirm|go ahead|place(?:\s+the)?\s+order))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok\s+place|proceed|haan|haanji|ha|bilkul|chalo\s+kar\s+do|(?:haan,?\s*)?(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
+    r"^\s*(?:yes(?:\s+(?:please|confirm|go ahead|place(?:\s+the)?\s+order))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok\s+place|proceed|(?:haan(?:ji)?|ha|bilkul)(?:\s*,?\s*(?:order\s+)?kar\s+do)?|chalo\s+kar\s+do|(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
     re.I,
 )
 CONFIRM_DISQUALIFIER_PATTERN = re.compile(

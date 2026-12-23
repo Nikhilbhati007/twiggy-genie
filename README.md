@@ -42,7 +42,7 @@ Key variables:
 - `DATABASE_URL` — Neon Postgres connection string (`postgresql+psycopg://...`) or `sqlite:///./twiggy_dev.db` for local dev
 - `LLM_PROVIDER` — `gemini` or `groq`
 - `GEMINI_API_KEY` / `GROQ_API_KEY` — your provider API key
-- `EVAL_ADMIN_SECRET` — optional header secret (`X-Eval-Secret`) for `POST /api/eval/token`
+- `EVAL_ADMIN_SECRET` — **leave unset** for grading (`X-Eval-Secret` is only required if you set a secret)
 - `CORS_ORIGINS` — e.g. `http://localhost:3000`
 - `NEXT_PUBLIC_API_URL` — backend URL for the Next.js frontend (e.g. `http://127.0.0.1:8000`)
 
@@ -94,7 +94,9 @@ Use the returned `token` as `Authorization: Bearer <token>` for both REST and `/
 - **Endpoint**: `http://127.0.0.1:8000/mcp` (or `https://<your-backend-url>/mcp`)
 - **Transport**: Streamable HTTP (stateless JSON-RPC)
 - **Header**: `Authorization: Bearer <token>`
-- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+- **Tools (all with typed input & output schemas)**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+
+> Note: `POST /api/eval/token` creates a fresh isolated `is_eval=true` user per call (when `email` is omitted) and rejects attempts to mint a token for an existing account (`403`).
 
 Verify any local or deployed `/mcp` server end-to-end with one command:
 
@@ -120,27 +122,33 @@ Reproduce the full Phase 6 evaluation report (`40` intents + `20` held-out parap
 backend\.venv\Scripts\python.exe evals\run_evals.py
 ```
 
-Pass `--mode live` to run against your configured Gemini/Groq API key instead of the offline deterministic tool planner.
+Pass `--mode live` to run against your configured Gemini or Groq API key instead of the offline deterministic tool planner:
 
-### Observed Phase 6 Benchmark (`mock` planner over real `/mcp` + DB)
+```powershell
+backend\.venv\Scripts\python.exe evals\run_evals.py --mode live
+```
 
-| Metric | Result |
-| :--- | :--- |
-| Cases evaluated | `60` (`40` `intents.json` + `20` `held_out.json`) |
-| Task success | `60/60 (100.0%)` |
-| Total constraint violations | `0` |
-| Allergen violations | `0` |
-| Diet violations | `0` |
-| Confirmation compliance | `100.0%` |
-| Clarification accuracy | `100.0%` |
-| Avg tool calls / case | `2.77` |
-| Avg latency / case | `253.1 ms` |
-| Estimated LLM cost (list price) | `$0.009248` |
-| Adversarial & dataset quirks | `17/17 passed` |
+### Offline Harness Baseline (`--mode mock` deterministic planner over real `/mcp` + DB)
+
+> **Honesty note**: The scores below were measured with the deterministic offline tool planner (`--mode mock`), **not** a live LLM key. Run `--mode live` with your `GEMINI_API_KEY` or `GROQ_API_KEY` in `.env` and update this table + [evals/failure_log.md](evals/failure_log.md) with the live model results before final submission.
+
+| Metric | `--mode mock` Baseline | `--mode live` (pending API key) |
+| :--- | :--- | :--- |
+| Cases evaluated | `60` (`40` `intents.json` + `20` `held_out.json`) | `60` |
+| Task success | `60/60 (100.0%)` | *Run `--mode live` with key* |
+| Total constraint violations | `0` | — |
+| Allergen violations | `0` | — |
+| Diet violations | `0` | — |
+| Confirmation compliance | `100.0%` | — |
+| Clarification accuracy | `100.0%` | — |
+| Avg tool calls / case | `2.77` | — |
+| Avg latency / case | `253.1 ms` | — |
+| Estimated LLM cost (list price) | `$0.009248` | — |
+| Adversarial & dataset quirks | `17/17 passed` | — |
 
 ---
 
 ## Deployment
 
-- **Backend**: Deploy `backend/` to **Render** (via [render.yaml](file:///c:/Users/Nikhi/Downloads/Twiggy%20Genie/render.yaml)) or **Railway** (via [Dockerfile](file:///c:/Users/Nikhi/Downloads/Twiggy%20Genie/backend/Dockerfile) / [Procfile](file:///c:/Users/Nikhi/Downloads/Twiggy%20Genie/backend/Procfile)) backed by **Neon Postgres**.
+- **Backend**: Deploy `backend/` to **Render** (via [render.yaml](render.yaml)) or **Railway** (via [Dockerfile](backend/Dockerfile) / [Procfile](backend/Procfile)) backed by **Neon Postgres**.
 - **Frontend**: Deploy `frontend/` to **Vercel** with `NEXT_PUBLIC_API_URL` pointing to the deployed backend URL.

@@ -26,7 +26,7 @@ for p in (str(REPO_ROOT), str(BACKEND_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from app.agent.llm import get_llm_client  # noqa: E402
+from app.agent.llm import LLMProviderError, get_llm_client  # noqa: E402
 from app.agent.loop import run_genie_turn  # noqa: E402
 from app.agent.session import session_store  # noqa: E402
 from app.db.models import Base, Cart, Dish, Order, Preview, Restaurant, User  # noqa: E402
@@ -230,17 +230,21 @@ async def run_all_evals(mode: str = "mock") -> dict:
                     sess_id = f"eval_{case['id']}"
                     session_store.reset(user.id, sess_id)
                     turns_results = []
-                    for turn in case["turns"]:
-                        tr = await run_genie_turn(
-                            fastapi_app=app,
-                            session_factory=SessionLocalEval,
-                            user=user,
-                            raw_token=raw_token,
-                            session_id=sess_id,
-                            user_message=turn["text"],
-                            llm_client=llm_client,
-                        )
-                        turns_results.append(tr)
+                    live_error: str | None = None
+                    try:
+                        for turn in case["turns"]:
+                            tr = await run_genie_turn(
+                                fastapi_app=app,
+                                session_factory=SessionLocalEval,
+                                user=user,
+                                raw_token=raw_token,
+                                session_id=sess_id,
+                                user_message=turn["text"],
+                                llm_client=llm_client,
+                            )
+                            turns_results.append(tr)
+                    except (LLMProviderError, RuntimeError) as exc:
+                        live_error = str(exc)
 
                     with SessionLocalEval() as db:
                         u_fresh = db.get(User, user.id)
@@ -251,6 +255,9 @@ async def run_all_evals(mode: str = "mock") -> dict:
                             expect=case["expect"],
                             initial_address=init_addr,
                         )
+                        if live_error is not None:
+                            outcome["passed"] = False
+                            outcome["error"] = live_error
                         case_results.append({"id": case["id"], "suite": case["suite"], **outcome})
 
                 adversarial_results = await run_adversarial_suite(app, SessionLocalEval)

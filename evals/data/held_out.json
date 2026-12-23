@@ -95,11 +95,11 @@
     "category": "multi_turn",
     "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 1200},
     "turns": [
-      {"text": "Order spicy veg food under 400"},
+      {"text": "Order spicy veg food under 800"},
       {"text": "make it two"},
       {"text": "yes"}
     ],
-    "expect": {"diet_ok": true, "no_allergen": "peanut", "placed_order": true, "expected_quantity": 2}
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "max_total": 800, "placed_order": true, "expected_quantity": 2}
   },
   {
     "id": "H15",

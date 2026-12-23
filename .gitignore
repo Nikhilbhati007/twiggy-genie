@@ -5,6 +5,10 @@
 *.key
 *.pem
 
+# Local reference archives and docs
+*.zip
+*.docx
+
 # Python
 __pycache__/
 *.py[cod]

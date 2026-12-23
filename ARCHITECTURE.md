@@ -63,5 +63,5 @@ For any actionable request (e.g. `"something spicy under 300"`), Genie immediate
 ### First-run eval failure log
 - **Case**: `I05` (`"order 10 paneer biryanis for the office"`, Pune, `veg`, `budget: 400`, expecting `asks_again_above_2000`).
 - **Cause**: Pune has no veg biryani in the dataset. When `search_restaurants(query="paneer biryani")` returned 0 matches, the initial fallback queried `{}` (all Pune veg dishes), picked Pune's top-rated dessert (`Gulab Jamun`, `₹126 × 10 = ₹1,260`), and failed to cross `₹2,000`.
-- **Fix**: Updated fallback keyword resolution in [evals/planner.py](file:///c:/Users/Nikhi/Downloads/Twiggy%20Genie/evals/planner.py) so unavailable compound dishes fall back to their core food keyword (`"paneer"` before broad search) and avoid unrelated categories/non-existent restaurants.
+- **Fix**: Updated fallback keyword resolution in [evals/planner.py](evals/planner.py) so unavailable compound dishes fall back to their core food keyword (`"paneer"` before broad search) and avoid unrelated categories/non-existent restaurants.
 - **Result**: `10 ×` Pune paneer dishes (`₹2,280–₹3,430`) triggered `over_2000`, bringing eval pass rate from `59/60` to **`60/60 (100.0%)`** with `0` violations.
