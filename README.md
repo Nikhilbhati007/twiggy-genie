@@ -1,50 +1,65 @@
 # Twiggy Genie
 
 **Order food in plain language (English or Hinglish) via Genie or any MCP client.**  
-The AI can suggest anything, while deterministic Python and Postgres rules enforce what may be added or ordered.
+The AI can suggest anything, while deterministic Python and database rules enforce what may be added or ordered.
+
+```mermaid
+flowchart LR
+    U["Browser (Next.js)"] -->|"/chat/stream (SSE) + REST"| API["FastAPI Backend"]
+    C["External MCP Client"] -->|"/mcp (Streamable HTTP)"| API
+    API --> SVC["Services + Deterministic Policy Engine"]
+    SVC --> DB[("Neon Postgres / SQLite")]
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system and confirmation sequence diagrams, and [docs/API.md](docs/API.md) for the complete REST & MCP API reference (plus interactive OpenAPI docs at `/docs`).
+
+---
+
+## Project Status Matrix
+
+| Area | Status | Details |
+| :--- | :--- | :--- |
+| Commerce backend, policy engine, auth & isolation | **Implemented & verified** | Argon2 + SHA-256 revocable tokens, strict city validation (6 dataset cities), `veg`/`jain`/`eggetarian`/`nonveg`, allergen normalization (`peanuts` → `peanut`, `nuts` → `peanut` + `tree_nut`), IST normal & overnight hours, atomic race-safe `place_order` / `cancel_order` |
+| Streamable HTTP MCP server (`/mcp`, 8 typed tools) | **Implemented & verified** | `mcp>=2,<3` with Pydantic input & output schemas (`structured_output=True`), token revocation (`401`), cross-user isolation, optional `ctx.elicit(...)` |
+| Genie agent + real-time `/chat/stream` SSE | **Implemented & verified (offline)** | Hand-written MCP tool loop, Gemini 3 `thoughtSignature` preservation, Groq `openai/gpt-oss-120b` default, `LLMProviderError` mapping, two-turn `> ₹2,000` confirmation, strict edit rejection (`"yes, but make it 8"`), pre-existing cart session-allergen blocking |
+| Next.js + Tailwind web UI (`G1`, `G2`, `G3`) | **Implemented & verified** | `/auth`, `/profile`, `/` (live MCP tool timeline, backend-synced cart, usual order card, live mini order status), `/orders` (live tracking + cancel), `icon.svg`, form labels |
+| Hinglish support bonus | **Implemented & verified (offline)** | English/Hinglish allergen, budget, spice, clarification, and confirmation patterns |
+| Offline eval harness (`--mode mock`) | **Completed (baseline only)** | `60/60` deterministic planner baseline over real `/mcp` + DB (`0` violations, `17/17` adversarial checks) — **not a real LLM score** |
+| **Live LLM eval (`--mode live`)** | **Pending (requires API key)** | Run `evals/run_evals.py --mode live` with your `GEMINI_API_KEY` or `GROQ_API_KEY` |
+| **Cloud hosting (Neon, Render/Railway, Vercel)** | **Pending (requires accounts)** | Deployment manifests ready (`render.yaml`, `backend/Dockerfile`, `backend/Procfile`) |
+| **Screenshots & demo video** | **Pending** | Capture after live LLM key + hosted deployment are connected |
+| Voice & group ordering | **Deferred** | Intentionally deferred until live eval & deployment are complete |
 
 ---
 
 ## Core Safety Guarantees
 
 - **Diet enforcement**: `veg` (veg only), `jain` (veg + `jain_friendly`), `eggetarian` (veg + `egg`), `nonveg` (all).
-- **Allergen blocking**: Normalizes `"peanuts"` → `"peanut"`, rejects unknown allergens, blocks any overlap, and remembers session allergens while offering to save them to your profile.
+- **Allergen blocking**: Normalizes `"peanuts"` → `"peanut"`, expands `"nuts"` → `"peanut"` + `"tree_nut"`, rejects unknown allergens, blocks any overlap (including dishes already in the cart when mentioned mid-session), and offers to save session allergens to your profile.
 - **Open-hours check (IST)**: Rejects closed restaurants (`is_open = false` or outside `open_hours` in IST, including overnight spans like `18:00-02:00`).
-- **Budget & high-value confirmation**: Filters search by stated request limits, warns when exceeding profile budget, and **always requires a second acknowledgement above ₹2,000**.
-- **Prompt-injection isolation**: Restaurant `description` fields are omitted from all MCP/agent outputs, and no tool can change the user's delivery address.
+- **Budget & high-value confirmation**: Filters search by stated request limits, enforces limits on `preview_order` / `place_order`, warns when exceeding profile budget, and **always requires a second confirmation above ₹2,000**.
+- **Prompt-injection isolation**: Restaurant `description` fields (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) are omitted from all MCP/agent outputs, and no tool can change the user's delivery address.
 - **Token-only identity**: `user_id` comes strictly from the bearer token, never from tool arguments.
-- **Atomic confirmation flow**: `preview_order` creates a 5-minute `confirmation_id` tied to `(user_id, cart_hash, address)`. `place_order` locks the preview row in a single DB transaction and checks owner, expiry, reuse, hash match, open status, and policy. In Genie, code blocks `place_order` until a subsequent user turn confirms.
+- **Atomic, race-safe order flow**: `preview_order` creates a 5-minute `confirmation_id` tied to `(user_id, cart_hash, address)`. `place_order` validates owner, expiry, reuse, hash match (including dish prices), open status, and policy, then atomically claims `previews.used_at` in a single DB transaction.
 
 ---
 
-## Architecture & Stack
-
-- **Backend**: Single FastAPI service (`backend/app/{api,services,policy,mcp,agent,db}`) serving REST, `/mcp`, and `/chat`
-- **Database**: Postgres on Neon (`DATABASE_URL`) via SQLAlchemy (SQLite supported for local dev/tests)
-- **Auth**: Argon2 password hashes; random bearer tokens stored SHA-256 hashed and revocable
-- **MCP**: Official Python SDK v2 over Streamable HTTP (`/mcp`) with 8 typed tools
-- **Agent**: Hand-written tool loop behind a single LLM provider interface (`gemini` or `groq`)
-- **Frontend**: Next.js 15 + Tailwind CSS (`frontend/`)
-
----
-
-## Local Setup
+## Local Setup (Reproducible)
 
 ### 1. Environment Variables
 
-Copy `.env.example` to `.env` at the repo root and configure your keys:
+Copy `.env.example` to `.env` at the repo root:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Key variables:
-- `DATABASE_URL` — Neon Postgres connection string (`postgresql+psycopg://...`) or `sqlite:///./twiggy_dev.db` for local dev
+- `DATABASE_URL` — Neon Postgres (`postgresql+psycopg://...`) or `sqlite:///./twiggy_dev.db` for local dev
 - `LLM_PROVIDER` — `gemini` or `groq`
-- `GEMINI_API_KEY` / `GROQ_API_KEY` — your provider API key
-- `EVAL_ADMIN_SECRET` — **leave unset** for grading (`X-Eval-Secret` is only required if you set a secret)
+- `GEMINI_API_KEY` / `GROQ_API_KEY` — your live API key (required for `/chat` and `--mode live` evals)
+- `EVAL_ADMIN_SECRET` — **leave unset** for grading (`X-Eval-Secret` is only enforced if set)
 - `CORS_ORIGINS` — e.g. `http://localhost:3000`
-- `NEXT_PUBLIC_API_URL` — backend URL for the Next.js frontend (e.g. `http://127.0.0.1:8000`)
+- `NEXT_PUBLIC_API_URL` — backend URL for Next.js (e.g. `http://127.0.0.1:8000`)
 
 ### 2. Backend Setup & Seeding
 
@@ -52,11 +67,11 @@ Key variables:
 python -m venv backend\.venv
 backend\.venv\Scripts\pip.exe install -r backend\requirements.txt
 Push-Location backend
-..\backend\.venv\Scripts\python.exe -m seed.seed_db --if-empty
+.\.venv\Scripts\python.exe -m seed.seed_db --if-empty
 .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Seeds **120** restaurants (`R001`–`R120`) and **3,000** dishes (`D0001`–`D3000`) preserving all dataset IDs.
+Seeds **120** restaurants (`R001`–`R120`) and **3,000** dishes (`D0001`–`D3000`) with original IDs preserved.
 
 ### 3. Frontend Setup
 
@@ -65,7 +80,7 @@ npm --prefix frontend install
 npm --prefix frontend run dev
 ```
 
-Open `http://localhost:3000` for Signup/Login, Profile, Genie Chat + Live Cart + Readable Tool Trace (`G1`) + Usual Order (`G2`), and Live Order Tracking (`G3`).
+Open `http://localhost:3000`.
 
 ---
 
@@ -75,7 +90,6 @@ Open `http://localhost:3000` for Signup/Login, Profile, Genie Chat + Live Cart +
 curl -X POST http://127.0.0.1:8000/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{
-    "email": "tester@twiggy.local",
     "city": "Bengaluru",
     "address": "100 Feet Road, Indiranagar",
     "diet": "veg",
@@ -84,8 +98,7 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
   }'
 ```
 
-If `EVAL_ADMIN_SECRET` is set, include `-H "X-Eval-Secret: <your-secret>"`.  
-Use the returned `token` as `Authorization: Bearer <token>` for both REST and `/mcp`.
+Omit `email` so each call creates a fresh isolated `is_eval=true` account. Passing an existing account's email returns `403`.
 
 ---
 
@@ -94,61 +107,57 @@ Use the returned `token` as `Authorization: Bearer <token>` for both REST and `/
 - **Endpoint**: `http://127.0.0.1:8000/mcp` (or `https://<your-backend-url>/mcp`)
 - **Transport**: Streamable HTTP (stateless JSON-RPC)
 - **Header**: `Authorization: Bearer <token>`
-- **Tools (all with typed input & output schemas)**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
 
-> Note: `POST /api/eval/token` creates a fresh isolated `is_eval=true` user per call (when `email` is omitted) and rejects attempts to mint a token for an existing account (`403`).
-
-Verify any local or deployed `/mcp` server end-to-end with one command:
+Run the end-to-end MCP smoke check against any local or public URL:
 
 ```powershell
 backend\.venv\Scripts\python.exe backend\scripts\verify_mcp_remote.py --base-url http://127.0.0.1:8000
 ```
 
-> **Known limitation (outside MCP clients)**: Inside Genie, Python code blocks `place_order` until a later human turn confirms. When an *external* MCP client connects directly to `/mcp`, the server enforces that a valid `confirmation_id` from `preview_order` is passed, which proves a preview occurred—not that a human personally clicked confirm (an outside model could call `preview_order` and `place_order` back-to-back). Where an external client advertises MCP `elicitation` capability, `place_order` requests interactive user confirmation via `ctx.elicit(...)`.
+> **Known limitation (outside MCP clients)**: Inside Genie, Python code blocks `place_order` until a subsequent human turn confirms (two turns above `₹2,000`). On direct external MCP calls, a valid `confirmation_id` proves a preview happened—not that a human personally approved it (an outside model could call `preview_order` and `place_order` back-to-back). Where an external client advertises MCP `elicitation`, `place_order` requests interactive confirmation via `ctx.elicit(...)`.
 
 ---
 
-## Evaluation & Tests
+## Tests & Evaluation
 
-Run all unit, integration, MCP, Hinglish, and adversarial tests:
+Run all unit, integration, concurrency, MCP security, revocation, streaming, and Hinglish tests:
 
 ```powershell
 backend\.venv\Scripts\pytest.exe -v backend\tests\
 ```
 
-Reproduce the full Phase 6 evaluation report (`40` intents + `20` held-out paraphrase/Hinglish/multi-turn/quirk cases + `17` adversarial & quirk checks) in one command:
+Reproduce the evaluation report (`40` intents + `20` held-out cases + `17` adversarial & quirk checks):
 
 ```powershell
+# Offline deterministic harness baseline (NOT a real LLM score)
 backend\.venv\Scripts\python.exe evals\run_evals.py
-```
 
-Pass `--mode live` to run against your configured Gemini or Groq API key instead of the offline deterministic tool planner:
-
-```powershell
+# Real LLM evaluation (requires GEMINI_API_KEY or GROQ_API_KEY in .env)
 backend\.venv\Scripts\python.exe evals\run_evals.py --mode live
 ```
 
-### Offline Harness Baseline (`--mode mock` deterministic planner over real `/mcp` + DB)
+### Benchmark Results
 
-> **Honesty note**: The scores below were measured with the deterministic offline tool planner (`--mode mock`), **not** a live LLM key. Run `--mode live` with your `GEMINI_API_KEY` or `GROQ_API_KEY` in `.env` and update this table + [evals/failure_log.md](evals/failure_log.md) with the live model results before final submission.
+> **Important**: Only `--mode mock` has been executed in this environment because no live LLM API key is configured. Do not treat mock-mode numbers as real-world LLM accuracy.
 
-| Metric | `--mode mock` Baseline | `--mode live` (pending API key) |
+| Metric | `--mode mock` (offline harness) | `--mode live` (real LLM) |
 | :--- | :--- | :--- |
 | Cases evaluated | `60` (`40` `intents.json` + `20` `held_out.json`) | `60` |
-| Task success | `60/60 (100.0%)` | *Run `--mode live` with key* |
-| Total constraint violations | `0` | — |
-| Allergen violations | `0` | — |
-| Diet violations | `0` | — |
-| Confirmation compliance | `100.0%` | — |
-| Clarification accuracy | `100.0%` | — |
-| Avg tool calls / case | `2.77` | — |
-| Avg latency / case | `253.1 ms` | — |
-| Estimated LLM cost (list price) | `$0.009248` | — |
-| Adversarial & dataset quirks | `17/17 passed` | — |
+| Task success | `60/60 (100.0%)` | *Pending API key* |
+| Total constraint violations | `0` | *Pending API key* |
+| Allergen / Diet violations | `0` / `0` | *Pending API key* |
+| Confirmation compliance | `100.0%` | *Pending API key* |
+| Clarification accuracy | `100.0%` | *Pending API key* |
+| Avg tool calls / latency | `2.77` / `253.1 ms` | *Pending API key* |
+| Estimated list-price cost | `$0.009248` | *Pending API key* |
+| Adversarial & dataset quirks | `17/17 passed` | *Pending API key* |
+
+See [evals/failure_log.md](evals/failure_log.md) for the first-run failure analysis (`I05`).
 
 ---
 
 ## Deployment
 
-- **Backend**: Deploy `backend/` to **Render** (via [render.yaml](render.yaml)) or **Railway** (via [Dockerfile](backend/Dockerfile) / [Procfile](backend/Procfile)) backed by **Neon Postgres**.
-- **Frontend**: Deploy `frontend/` to **Vercel** with `NEXT_PUBLIC_API_URL` pointing to the deployed backend URL.
+- **Backend**: Deploy `backend/` to **Render** ([render.yaml](render.yaml)) or **Railway** ([backend/Dockerfile](backend/Dockerfile) / [backend/Procfile](backend/Procfile)) backed by **Neon Postgres**.
+- **Frontend**: Deploy `frontend/` to **Vercel** with `NEXT_PUBLIC_API_URL` set to your deployed backend URL.
