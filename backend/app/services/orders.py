@@ -1,6 +1,7 @@
 import secrets
 from datetime import datetime, timedelta
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.db.models import Cart, CartItem, Order, OrderItem, Preview, User, utcnow
 from app.policy.rules import evaluate_budget_and_acknowledgements, evaluate_dish_policy
@@ -220,34 +221,60 @@ def place_order(
 
     now = utcnow()
     order_id = f"ORD-{secrets.token_hex(6).upper()}"
-    preview.used_at = now
 
-    order = Order(
-        id=order_id,
-        user_id=user.id,
-        restaurant_id=cart.restaurant_id,
-        preview_id=preview.id,
-        total=total,
-        address=user.address,
-        eta_minutes=eta_minutes,
-        placed_at=now,
-    )
-    db.add(order)
-    db.flush()
-
-    for item in cart.items:
-        db.add(
-            OrderItem(
-                order_id=order_id,
-                dish_id=item.dish_id,
-                dish_name=item.dish.name,
-                unit_price=item.dish.price,
-                quantity=item.quantity,
+    try:
+        # Atomically claim the preview row so concurrent place_order calls
+        # cannot both pass on Postgres or SQLite.
+        claim = db.execute(
+            update(Preview)
+            .where(
+                Preview.id == confirmation_id,
+                Preview.user_id == user.id,
+                Preview.used_at.is_(None),
             )
+            .values(used_at=now)
         )
+        if claim.rowcount != 1:
+            db.rollback()
+            return {
+                "ok": False,
+                "code": "CONFIRMATION_REUSED",
+                "reason": "Confirmation ID has already been used",
+            }
 
-    db.delete(cart)
-    db.commit()
+        order = Order(
+            id=order_id,
+            user_id=user.id,
+            restaurant_id=cart.restaurant_id,
+            preview_id=preview.id,
+            total=total,
+            address=user.address,
+            eta_minutes=eta_minutes,
+            placed_at=now,
+        )
+        db.add(order)
+        db.flush()
+
+        for item in cart.items:
+            db.add(
+                OrderItem(
+                    order_id=order_id,
+                    dish_id=item.dish_id,
+                    dish_name=item.dish.name,
+                    unit_price=item.dish.price,
+                    quantity=item.quantity,
+                )
+            )
+
+        db.delete(cart)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {
+            "ok": False,
+            "code": "CONFIRMATION_REUSED",
+            "reason": "Confirmation ID has already been used",
+        }
 
     return {
         "ok": True,
@@ -314,6 +341,7 @@ def cancel_order(db: Session, user: User, order_id: str, now: datetime | None = 
         select(Order)
         .options(selectinload(Order.items), selectinload(Order.restaurant))
         .where(Order.id == order_id, Order.user_id == user.id)
+        .with_for_update()
     )
     if order is None:
         return {"ok": False, "code": "ORDER_NOT_FOUND", "reason": f"Order '{order_id}' not found"}
@@ -328,7 +356,16 @@ def cancel_order(db: Session, user: User, order_id: str, now: datetime | None = 
             "reason": f"Cannot cancel order in '{current_status}' status (allowed only in PLACED or ACCEPTED)",
         }
 
-    order.cancelled_at = now or utcnow()
+    cancel_ts = now or utcnow()
+    claim = db.execute(
+        update(Order)
+        .where(Order.id == order_id, Order.user_id == user.id, Order.cancelled_at.is_(None))
+        .values(cancelled_at=cancel_ts)
+    )
+    if claim.rowcount != 1:
+        db.rollback()
+        return {"ok": False, "code": "ALREADY_CANCELLED", "reason": "Order is already cancelled"}
     db.commit()
-    return {"ok": True, **_serialize_order(order, now=order.cancelled_at)}
+    db.refresh(order)
+    return {"ok": True, **_serialize_order(order, now=cancel_ts)}
 
