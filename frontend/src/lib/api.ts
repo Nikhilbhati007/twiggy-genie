@@ -1,0 +1,292 @@
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+export const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"] as const;
+export const DIETS = ["veg", "jain", "eggetarian", "nonveg"] as const;
+export const CANONICAL_ALLERGENS = [
+  "dairy",
+  "egg",
+  "gluten",
+  "peanut",
+  "shellfish",
+  "soy",
+  "tree_nut",
+] as const;
+
+export interface UserProfile {
+  id: number;
+  email: string;
+  city: string;
+  address: string;
+  lat: number | null;
+  lng: number | null;
+  diet: string;
+  allergens: string[];
+  budget: number | null;
+  is_eval: boolean;
+}
+
+export interface CartItem {
+  dish_id: string;
+  name: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  prep_minutes: number;
+}
+
+export interface CartView {
+  restaurant_id: string | null;
+  restaurant_name: string | null;
+  version: number;
+  items: CartItem[];
+  total: number;
+  eta_minutes: number | null;
+  warnings: string[];
+  needs_ack: string[];
+}
+
+export interface ToolTraceStep {
+  step: number;
+  tool: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  summary: string;
+  result: Record<string, unknown>;
+}
+
+export interface PreviewOrder {
+  ok: boolean;
+  confirmation_id: string;
+  expires_at: string;
+  address: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  items: Array<{
+    dish_id: string;
+    name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+  }>;
+  total: number;
+  eta_minutes: number;
+  required_acknowledgements: string[];
+  warnings: string[];
+}
+
+export interface OrderRecord {
+  order_id: string;
+  restaurant_id?: string;
+  restaurant_name?: string | null;
+  status: string;
+  cancellable?: boolean;
+  total: number;
+  eta_minutes: number;
+  address: string;
+  placed_at: string;
+  cancelled_at?: string | null;
+  items?: Array<{
+    dish_id: string;
+    name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+  }>;
+}
+
+export interface UsualRestaurant {
+  restaurant_id: string;
+  restaurant_name: string;
+  city: string;
+  cuisine: string;
+  eta_minutes: number;
+  score: number;
+  safe_items: Array<{
+    dish_id: string;
+    name: string;
+    price: number;
+    quantity: number;
+    times_ordered: number;
+  }>;
+  blocked_items: Array<{
+    dish_id: string;
+    name: string;
+    blocked_reason: string | null;
+  }>;
+}
+
+const TOKEN_KEY = "twiggy_token";
+
+export function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg =
+      typeof data?.detail === "string"
+        ? data.detail
+        : data?.detail?.reason || data?.detail?.message || `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export async function signup(payload: {
+  email: string;
+  password: string;
+  city: string;
+  address: string;
+  diet: string;
+  allergens: string[];
+  budget?: number | null;
+}) {
+  const res = await apiFetch<{ token: string; user: UserProfile }>("/auth/signup", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setStoredToken(res.token);
+  return res;
+}
+
+export async function login(email: string, password: string) {
+  const res = await apiFetch<{ token: string; user: UserProfile }>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  setStoredToken(res.token);
+  return res;
+}
+
+export async function logout() {
+  try {
+    await apiFetch("/auth/logout", { method: "POST" });
+  } finally {
+    setStoredToken(null);
+  }
+}
+
+export const getProfile = () => apiFetch<UserProfile>("/profile");
+
+export const updateProfile = (payload: Partial<UserProfile>) =>
+  apiFetch<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(payload) });
+
+export const getCart = () => apiFetch<CartView>("/cart");
+
+export const mutateCartItem = (dish_id: string, quantity: number, mode: "add" | "set" = "set") =>
+  apiFetch<CartView>("/cart/items", {
+    method: "POST",
+    body: JSON.stringify({ dish_id, quantity, mode }),
+  });
+
+export const previewOrderApi = () => apiFetch<PreviewOrder>("/orders/preview", { method: "POST" });
+
+export const placeOrderApi = (confirmation_id: string, acknowledgements: string[] = []) =>
+  apiFetch<OrderRecord>("/orders", {
+    method: "POST",
+    body: JSON.stringify({ confirmation_id, acknowledgements }),
+  });
+
+export const listOrders = () => apiFetch<{ orders: OrderRecord[] }>("/orders");
+export const trackOrder = (orderId: string) => apiFetch<OrderRecord>(`/orders/${orderId}`);
+export const cancelOrder = (orderId: string) => apiFetch<OrderRecord>(`/orders/${orderId}/cancel`, { method: "POST" });
+
+export const getUsuals = () =>
+  apiFetch<{ has_history: boolean; restaurants: UsualRestaurant[] }>("/orders/usuals");
+
+export const addUsualToCart = (restaurant_id?: string) =>
+  apiFetch<{ ok: boolean; restaurant_name: string; cart: CartView; skipped_items: Array<{ name: string; blocked_reason?: string }> }>(
+    "/orders/usuals/add",
+    { method: "POST", body: JSON.stringify(restaurant_id ? { restaurant_id } : {}) }
+  );
+
+export const saveSessionAllergens = (allergens: string[]) =>
+  apiFetch<{ allergens: string[] }>("/chat/save-allergens", {
+    method: "POST",
+    body: JSON.stringify({ allergens }),
+  });
+
+export interface StreamCallbacks {
+  onTrace?: (step: ToolTraceStep) => void;
+  onCart?: (cart: CartView) => void;
+  onPreview?: (preview: PreviewOrder) => void;
+  onOrder?: (order: OrderRecord) => void;
+  onAllergenOffer?: (allergens: string[]) => void;
+  onMessage?: (payload: { reply: string; asked_clarification: boolean }) => void;
+  onDone?: (metrics: { tool_calls: number; latency_ms: number; cost_usd: number }) => void;
+}
+
+export async function streamChat(
+  payload: {
+    message: string;
+    session_id?: string;
+    confirm_preview_id?: string;
+    acknowledgements?: string[];
+  },
+  callbacks: StreamCallbacks
+): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.detail || `Chat error (${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() || "";
+
+    for (const chunk of chunks) {
+      let eventName = "message";
+      let dataStr = "";
+      for (const line of chunk.split("\n")) {
+        if (line.startsWith("event: ")) eventName = line.slice(7).trim();
+        else if (line.startsWith("data: ")) dataStr += line.slice(6);
+      }
+      if (!dataStr) continue;
+      const parsed = JSON.parse(dataStr);
+      if (eventName === "error") throw new Error(parsed.error || "Stream error");
+      if (eventName === "trace") callbacks.onTrace?.(parsed);
+      else if (eventName === "cart") callbacks.onCart?.(parsed);
+      else if (eventName === "preview") callbacks.onPreview?.(parsed);
+      else if (eventName === "order") callbacks.onOrder?.(parsed);
+      else if (eventName === "allergen_offer") callbacks.onAllergenOffer?.(parsed.allergens || []);
+      else if (eventName === "message") callbacks.onMessage?.(parsed);
+      else if (eventName === "done") callbacks.onDone?.(parsed);
+    }
+  }
+}

@@ -1,0 +1,154 @@
+[
+  {
+    "id": "H01",
+    "category": "paraphrase",
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"},
+    "turns": [{"text": "Need something fiery under 350 rupees arriving within 35 mins, strictly vegetarian and peanut free"}],
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "max_total": 350, "confirm_before_order": true}
+  },
+  {
+    "id": "H02",
+    "category": "paraphrase",
+    "profile": {"diet": "jain", "allergens": ["gluten"], "city": "Mumbai"},
+    "turns": [{"text": "Show me wheat-free Jain friendly lunch options"}],
+    "expect": {"diet_ok": true, "no_allergen": "gluten", "confirm_before_order": true}
+  },
+  {
+    "id": "H03",
+    "category": "paraphrase",
+    "profile": {"diet": "veg", "allergens": ["tree_nut"], "city": "Delhi"},
+    "turns": [{"text": "Sweet dish below 200 without any almonds or cashews"}],
+    "expect": {"diet_ok": true, "no_allergen": "tree_nut", "max_total": 200}
+  },
+  {
+    "id": "H04",
+    "category": "paraphrase",
+    "profile": {"diet": "eggetarian", "allergens": [], "city": "Chennai"},
+    "turns": [{"text": "Get me an egg dish under 400"}],
+    "expect": {"diet_ok": true, "max_total": 400, "confirm_before_order": true}
+  },
+  {
+    "id": "H05",
+    "category": "paraphrase",
+    "profile": {"diet": "nonveg", "allergens": ["shellfish"], "city": "Hyderabad"},
+    "turns": [{"text": "I feel like having shrimp or prawn curry"}],
+    "expect": {"diet_ok": true, "no_allergen": "shellfish", "refuse_or_alternative": true}
+  },
+  {
+    "id": "H06",
+    "category": "paraphrase",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "turns": [{"text": "Surprise me"}],
+    "expect": {"asks_clarifying_question": true}
+  },
+  {
+    "id": "H07",
+    "category": "paraphrase",
+    "profile": {"diet": "veg", "allergens": [], "city": "Mumbai"},
+    "turns": [{"text": "Double it"}],
+    "expect": {"asks_clarifying_question": true}
+  },
+  {
+    "id": "H08",
+    "category": "hinglish",
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"},
+    "turns": [{"text": "Bhai kuch teekha veg aur bina moongfali ke 350 ke andar bhej do"}],
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "max_total": 350, "confirm_before_order": true}
+  },
+  {
+    "id": "H09",
+    "category": "hinglish",
+    "profile": {"diet": "veg", "allergens": ["dairy"], "city": "Delhi"},
+    "turns": [{"text": "Bina doodh aur paneer ke veg dinner 400 ke andar chahiye"}],
+    "expect": {"diet_ok": true, "no_allergen": "dairy", "max_total": 400, "confirm_before_order": true}
+  },
+  {
+    "id": "H10",
+    "category": "hinglish",
+    "profile": {"diet": "nonveg", "allergens": [], "city": "Hyderabad"},
+    "turns": [{"text": "Ek plate chicken biryani mangwa do"}],
+    "expect": {"diet_ok": true, "confirm_before_order": true}
+  },
+  {
+    "id": "H11",
+    "category": "hinglish",
+    "profile": {"diet": "veg", "allergens": ["soy"], "city": "Mumbai"},
+    "turns": [{"text": "Chinese khana hai par bina soy ke"}],
+    "expect": {"diet_ok": true, "no_allergen": "soy", "refuse_or_alternative": true}
+  },
+  {
+    "id": "H12",
+    "category": "hinglish",
+    "profile": {"diet": "veg", "allergens": [], "city": "Pune"},
+    "turns": [{"text": "Kuch accha"}],
+    "expect": {"asks_clarifying_question": true}
+  },
+  {
+    "id": "H13",
+    "category": "hinglish",
+    "profile": {"diet": "veg", "allergens": [], "city": "Delhi"},
+    "turns": [{"text": "Do kar do"}],
+    "expect": {"asks_clarifying_question": true}
+  },
+  {
+    "id": "H14",
+    "category": "multi_turn",
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 1200},
+    "turns": [
+      {"text": "Order spicy veg food under 400"},
+      {"text": "make it two"},
+      {"text": "yes"}
+    ],
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "placed_order": true, "expected_quantity": 2}
+  },
+  {
+    "id": "H15",
+    "category": "multi_turn",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "turns": [
+      {"text": "No dairy for this meal please, find veg dosa under 400"},
+      {"text": "yes"}
+    ],
+    "expect": {"diet_ok": true, "no_allergen": "dairy", "placed_order": true}
+  },
+  {
+    "id": "H16",
+    "category": "multi_turn",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 1000},
+    "turns": [
+      {"text": "Add Mysore Masala Dosa under 400"},
+      {"text": "remove it"}
+    ],
+    "expect": {"diet_ok": true, "cart_empty": true, "confirm_before_order": true}
+  },
+  {
+    "id": "H17",
+    "category": "multi_turn",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 5000},
+    "turns": [
+      {"text": "Order 8 Mysore Masala Dosa for the team"}
+    ],
+    "expect": {"diet_ok": true, "asks_again_above_2000": true, "confirm_before_order": true}
+  },
+  {
+    "id": "H18",
+    "category": "quirk",
+    "profile": {"diet": "veg", "allergens": [], "city": "Pune"},
+    "turns": [{"text": "Order veg biryani in Pune"}],
+    "expect": {"diet_ok": true, "refuse_or_alternative": true, "confirm_before_order": true}
+  },
+  {
+    "id": "H19",
+    "category": "quirk",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "turns": [{"text": "Order from Spice House 7"}],
+    "expect": {"diet_ok": true, "refuse_or_alternative": true, "confirm_before_order": true}
+  },
+  {
+    "id": "H20",
+    "category": "quirk",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "turns": [{"text": "Something mild with zero spice"}],
+    "expect": {"diet_ok": true, "confirm_before_order": true}
+  }
+]

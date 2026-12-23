@@ -1,0 +1,198 @@
+from datetime import datetime, timezone
+from typing import Literal
+from pydantic import AnyHttpUrl, BaseModel, Field
+from sqlalchemy.orm import Session, sessionmaker
+
+from mcp.server import MCPServer
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.mcpserver.context import Context
+from mcp.server.transport_security import TransportSecuritySettings
+
+from app.db.models import Preview, User
+from app.services import cart as cart_service
+from app.services import discovery as discovery_service
+from app.services import orders as order_service
+from app.services.auth import ensure_utc, get_user_by_token
+
+
+class _ConfirmElicitation(BaseModel):
+    confirm: bool = Field(description="Confirm placing this order")
+
+
+class TwiggyTokenVerifier(TokenVerifier):
+    def __init__(self, session_factory: sessionmaker[Session]):
+        self.session_factory = session_factory
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        with self.session_factory() as db:
+            user = get_user_by_token(db, token)
+            if user is None:
+                return None
+            return AccessToken(
+                token=token,
+                client_id=str(user.id),
+                scopes=["mcp"],
+            )
+
+
+def _require_user(db: Session) -> User:
+    access = get_access_token()
+    if access is None:
+        raise ValueError("Authentication required")
+    user = db.get(User, int(access.client_id))
+    if user is None:
+        raise ValueError("Authenticated user not found")
+    return user
+
+
+def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
+    mcp = MCPServer(
+        name="twiggy-genie",
+        title="Twiggy Genie MCP Server",
+        description="Safe food discovery, cart, confirmation, and order tracking tools.",
+        token_verifier=TwiggyTokenVerifier(session_factory),
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl("http://localhost:8000"),
+            resource_server_url=None,
+            validate_token_resource=False,
+            required_scopes=["mcp"],
+        ),
+    )
+
+    @mcp.tool()
+    def search_restaurants(
+        query: str | None = None,
+        cuisine: str | None = None,
+        max_price: int | None = None,
+        min_rating: float | None = None,
+        max_eta: int | None = None,
+        min_spice: int | None = None,
+        exclude_allergens: list[str] | None = None,
+    ) -> dict:
+        """Search open restaurants in the user's city returning ETA and policy-safe matching dishes."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return discovery_service.search_restaurants(
+                db,
+                user,
+                query=query,
+                cuisine=cuisine,
+                max_price=max_price,
+                min_rating=min_rating,
+                max_eta=max_eta,
+                min_spice=min_spice,
+                exclude_allergens=exclude_allergens,
+            )
+
+    @mcp.tool()
+    def get_menu(restaurant_id: str) -> dict:
+        """Fetch a restaurant's menu with every dish marked allowed or blocked with reason."""
+        with session_factory() as db:
+            user = _require_user(db)
+            try:
+                return discovery_service.get_menu(db, user, restaurant_id)
+            except discovery_service.NotFoundError as exc:
+                return {"ok": False, "code": "RESTAURANT_NOT_FOUND", "reason": str(exc)}
+
+    @mcp.tool()
+    def add_to_cart(
+        dish_id: str,
+        quantity: int = 1,
+        mode: Literal["add", "set"] = "add",
+    ) -> dict:
+        """Add or update a dish in the user's cart after policy checks. mode='set' with quantity=0 removes the item."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return cart_service.add_to_cart(
+                db,
+                user,
+                dish_id=dish_id,
+                quantity=quantity,
+                mode=mode,
+            )
+
+    @mcp.tool()
+    def view_cart() -> dict:
+        """View the user's active cart items, total, ETA, and any policy or budget warnings."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return cart_service.view_cart(db, user)
+
+    @mcp.tool()
+    def preview_order() -> dict:
+        """Create a 5-minute confirmation_id bound to cart, prices, and address, returning required acknowledgements."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return order_service.preview_order(db, user)
+
+    @mcp.tool()
+    async def place_order(
+        confirmation_id: str,
+        acknowledgements: list[str] | None = None,
+        ctx: Context | None = None,
+    ) -> dict:
+        """Place the order atomically using a valid confirmation_id and any required acknowledgements."""
+        resolved_acks = list(acknowledgements or [])
+
+        # Optional MCP elicitation extra for external clients that advertise elicitation support
+        if (
+            ctx is not None
+            and acknowledgements is None
+            and ctx.client_capabilities is not None
+            and ctx.client_capabilities.elicitation is not None
+        ):
+            with session_factory() as db:
+                user = _require_user(db)
+                preview = db.get(Preview, confirmation_id)
+                if preview is not None and preview.user_id == user.id and preview.used_at is None:
+                    if ensure_utc(preview.expires_at) > datetime.now(timezone.utc):
+                        prompt = (
+                            f"Confirm placing order for ₹{preview.total} to '{preview.address}'?"
+                        )
+                        if preview.needs_ack:
+                            prompt += f" Required acknowledgements: {', '.join(preview.needs_ack)}."
+                        elicit_res = await ctx.elicit(prompt, _ConfirmElicitation)
+                        if elicit_res.action != "accept" or not (elicit_res.data and elicit_res.data.confirm):
+                            return {
+                                "ok": False,
+                                "code": "ELICITATION_DECLINED",
+                                "reason": "User declined order confirmation via MCP elicitation",
+                            }
+                        resolved_acks = list(preview.needs_ack or [])
+
+        with session_factory() as db:
+            user = _require_user(db)
+            return order_service.place_order(
+                db,
+                user,
+                confirmation_id=confirmation_id,
+                acknowledgements=resolved_acks,
+            )
+
+    @mcp.tool()
+    def track_order(order_id: str) -> dict:
+        """Return computed live order status and ETA for an order belonging to the authenticated user."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return order_service.track_order(db, user, order_id)
+
+    @mcp.tool()
+    def cancel_order(order_id: str) -> dict:
+        """Cancel an order belonging to the authenticated user (allowed only in PLACED or ACCEPTED)."""
+        with session_factory() as db:
+            user = _require_user(db)
+            return order_service.cancel_order(db, user, order_id)
+
+    return mcp
+
+
+def build_mcp_http_app(mcp_server: MCPServer):
+    return mcp_server.streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
