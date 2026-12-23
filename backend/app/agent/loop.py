@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
 import time
@@ -105,7 +106,12 @@ async def run_genie_turn(
     confirm_preview_id: str | None = None,
     acknowledgements: list[str] | None = None,
     llm_client: LLMClient | None = None,
+    on_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> AgentTurnResult:
+    async def emit(event_name: str, payload: dict[str, Any]) -> None:
+        if on_event is not None:
+            await on_event(event_name, payload)
+
     started = time.perf_counter()
     session: GenieSession = session_store.get_or_create(user.id, session_id)
 
@@ -225,19 +231,20 @@ async def run_genie_turn(
                     )
                     tool_calls_count += 1
                     res_data = json.loads(raw_res.content[0].text)
-                    trace.append(
-                        {
-                            "step": tool_calls_count,
-                            "tool": "place_order",
-                            "args": {"confirmation_id": confirm_preview_id, "acknowledgements": resolved_acks},
-                            "ok": bool(res_data.get("ok")),
-                            "summary": _summarize_tool_result("place_order", res_data),
-                            "result": res_data,
-                        }
-                    )
+                    trace_entry = {
+                        "step": tool_calls_count,
+                        "tool": "place_order",
+                        "args": {"confirmation_id": confirm_preview_id, "acknowledgements": resolved_acks},
+                        "ok": bool(res_data.get("ok")),
+                        "summary": _summarize_tool_result("place_order", res_data),
+                        "result": res_data,
+                    }
+                    trace.append(trace_entry)
+                    await emit("trace", trace_entry)
                     if res_data.get("ok"):
                         placed_order = res_data
                         session.pending_preview = None
+                        await emit("order", placed_order)
                         reply = (
                             f"Order {res_data['order_id']} placed! "
                             f"Status: {res_data['status']}, ETA: {res_data['eta_minutes']} min."
@@ -246,6 +253,7 @@ async def run_genie_turn(
                         reply = f"Could not place order: {res_data.get('reason', 'Confirmation failed')}."
                     with session_factory() as db:
                         latest_cart = cart_service.view_cart(db, user, extra_allergens=session.session_allergens)
+                    await emit("cart", latest_cart)
                     return AgentTurnResult(
                         reply=reply,
                         tool_trace=trace,
@@ -290,149 +298,155 @@ async def run_genie_turn(
 
                 client = llm_client or get_llm_client()
                 final_reply = ""
+                pending_llm_error: Exception | None = None
 
-                for _ in range(MAX_TOOL_ROUNDS):
-                    llm_resp = await client.generate(
-                        system_prompt=SYSTEM_PROMPT,
-                        messages=loop_messages,
-                        tools=tools_schema,
-                    )
-                    total_in += llm_resp.usage.input_tokens
-                    total_out += llm_resp.usage.output_tokens
-                    total_cost += llm_resp.usage.cost_usd
+                try:
+                    for _ in range(MAX_TOOL_ROUNDS):
+                        llm_resp = await client.generate(
+                            system_prompt=SYSTEM_PROMPT,
+                            messages=loop_messages,
+                            tools=tools_schema,
+                        )
+                        total_in += llm_resp.usage.input_tokens
+                        total_out += llm_resp.usage.output_tokens
+                        total_cost += llm_resp.usage.cost_usd
 
-                    if not llm_resp.tool_calls:
-                        final_reply = llm_resp.text or "How can I help with your order?"
-                        break
+                        if not llm_resp.tool_calls:
+                            final_reply = llm_resp.text or "How can I help with your order?"
+                            break
 
-                    loop_messages.append(
-                        {
-                            "role": "assistant",
-                            "content": llm_resp.text,
-                            "tool_calls": [
-                                {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
-                                for tc in llm_resp.tool_calls
-                            ],
-                        }
-                    )
+                        loop_messages.append(
+                            {
+                                "role": "assistant",
+                                "content": llm_resp.text,
+                                "raw_parts": llm_resp.raw_parts,
+                                "tool_calls": [
+                                    {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                                    for tc in llm_resp.tool_calls
+                                ],
+                            }
+                        )
 
-                    for tc in llm_resp.tool_calls:
-                        tool_calls_count += 1
-                        args = dict(tc.arguments)
+                        for tc in llm_resp.tool_calls:
+                            tool_calls_count += 1
+                            args = dict(tc.arguments)
 
-                        if tc.name == "search_restaurants":
-                            if session.session_allergens:
-                                args["exclude_allergens"] = list(
-                                    dict.fromkeys((args.get("exclude_allergens") or []) + session.session_allergens)
-                                )
-                            if session.request_budget is not None and args.get("max_price") is None:
-                                args["max_price"] = session.request_budget
-
-                        blocked_by_session: dict[str, Any] | None = None
-                        if tc.name == "add_to_cart" and session.session_allergens and not (args.get("mode") == "set" and args.get("quantity") == 0):
-                            with session_factory() as db:
-                                d = db.get(Dish, args.get("dish_id", ""))
-                                r = db.get(Restaurant, d.restaurant_id) if d else None
-                                if d and r:
-                                    v = evaluate_dish_policy(
-                                        user_diet=user.diet,
-                                        user_allergens=user.allergens,
-                                        dish_veg_type=d.veg_type,
-                                        dish_jain_friendly=d.jain_friendly,
-                                        dish_allergens=d.allergens,
-                                        restaurant_is_open=r.is_open,
-                                        restaurant_open_hours=r.open_hours,
-                                        extra_allergens=session.session_allergens,
-                                        check_open=True,
+                            if tc.name == "search_restaurants":
+                                if session.session_allergens:
+                                    args["exclude_allergens"] = list(
+                                        dict.fromkeys((args.get("exclude_allergens") or []) + session.session_allergens)
                                     )
-                                    if not v.allowed:
+                                if session.request_budget is not None and args.get("max_price") is None:
+                                    args["max_price"] = session.request_budget
+
+                            blocked_by_session: dict[str, Any] | None = None
+                            if tc.name == "add_to_cart" and session.session_allergens and not (args.get("mode") == "set" and args.get("quantity") == 0):
+                                with session_factory() as db:
+                                    d = db.get(Dish, args.get("dish_id", ""))
+                                    r = db.get(Restaurant, d.restaurant_id) if d else None
+                                    if d and r:
+                                        v = evaluate_dish_policy(
+                                            user_diet=user.diet,
+                                            user_allergens=user.allergens,
+                                            dish_veg_type=d.veg_type,
+                                            dish_jain_friendly=d.jain_friendly,
+                                            dish_allergens=d.allergens,
+                                            restaurant_is_open=r.is_open,
+                                            restaurant_open_hours=r.open_hours,
+                                            extra_allergens=session.session_allergens,
+                                            check_open=True,
+                                        )
+                                        if not v.allowed:
+                                            blocked_by_session = {
+                                                "ok": False,
+                                                "code": v.code or "SESSION_ALLERGEN_CONFLICT",
+                                                "reason": "; ".join(v.reasons),
+                                            }
+
+                            # Enforce session allergens and session request budget on preview_order and place_order
+                            if tc.name in ("preview_order", "place_order") and blocked_by_session is None:
+                                with session_factory() as db:
+                                    cart_check = cart_service.view_cart(
+                                        db,
+                                        user,
+                                        extra_allergens=session.session_allergens,
+                                        request_budget=session.request_budget,
+                                    )
+                                    if session.session_allergens and cart_check.get("items"):
+                                        for c_item in cart_check["items"]:
+                                            d = db.get(Dish, c_item["dish_id"])
+                                            r = db.get(Restaurant, d.restaurant_id) if d else None
+                                            if d and r:
+                                                v = evaluate_dish_policy(
+                                                    user_diet=user.diet,
+                                                    user_allergens=user.allergens,
+                                                    dish_veg_type=d.veg_type,
+                                                    dish_jain_friendly=d.jain_friendly,
+                                                    dish_allergens=d.allergens,
+                                                    restaurant_is_open=r.is_open,
+                                                    restaurant_open_hours=r.open_hours,
+                                                    extra_allergens=session.session_allergens,
+                                                    check_open=True,
+                                                )
+                                                if not v.allowed:
+                                                    blocked_by_session = {
+                                                        "ok": False,
+                                                        "code": v.code or "SESSION_ALLERGEN_CONFLICT",
+                                                        "reason": f"{d.name} in cart conflicts with session rules: {'; '.join(v.reasons)}",
+                                                    }
+                                                    break
+                                    if (
+                                        blocked_by_session is None
+                                        and session.request_budget is not None
+                                        and cart_check.get("total", 0) > session.request_budget
+                                    ):
                                         blocked_by_session = {
                                             "ok": False,
-                                            "code": v.code or "SESSION_ALLERGEN_CONFLICT",
-                                            "reason": "; ".join(v.reasons),
+                                            "code": "REQUEST_BUDGET_EXCEEDED",
+                                            "reason": f"Cart total ₹{cart_check['total']} exceeds your stated limit of ₹{session.request_budget}",
                                         }
 
-                        # Enforce session allergens and session request budget on preview_order and place_order
-                        if tc.name in ("preview_order", "place_order") and blocked_by_session is None:
-                            with session_factory() as db:
-                                cart_check = cart_service.view_cart(
-                                    db,
-                                    user,
-                                    extra_allergens=session.session_allergens,
-                                    request_budget=session.request_budget,
-                                )
-                                if session.session_allergens and cart_check.get("items"):
-                                    for c_item in cart_check["items"]:
-                                        d = db.get(Dish, c_item["dish_id"])
-                                        r = db.get(Restaurant, d.restaurant_id) if d else None
-                                        if d and r:
-                                            v = evaluate_dish_policy(
-                                                user_diet=user.diet,
-                                                user_allergens=user.allergens,
-                                                dish_veg_type=d.veg_type,
-                                                dish_jain_friendly=d.jain_friendly,
-                                                dish_allergens=d.allergens,
-                                                restaurant_is_open=r.is_open,
-                                                restaurant_open_hours=r.open_hours,
-                                                extra_allergens=session.session_allergens,
-                                                check_open=True,
-                                            )
-                                            if not v.allowed:
-                                                blocked_by_session = {
-                                                    "ok": False,
-                                                    "code": v.code or "SESSION_ALLERGEN_CONFLICT",
-                                                    "reason": f"{d.name} in cart conflicts with session rules: {'; '.join(v.reasons)}",
-                                                }
-                                                break
-                                if (
-                                    blocked_by_session is None
-                                    and session.request_budget is not None
-                                    and cart_check.get("total", 0) > session.request_budget
-                                ):
-                                    blocked_by_session = {
-                                        "ok": False,
-                                        "code": "REQUEST_BUDGET_EXCEEDED",
-                                        "reason": f"Cart total ₹{cart_check['total']} exceeds your stated limit of ₹{session.request_budget}",
-                                    }
+                            # Code-enforced confirmation gate: block place_order without prior-turn user confirmation
+                            if tc.name == "place_order" and blocked_by_session is None and not confirmed_this_turn:
+                                blocked_by_session = {
+                                    "ok": False,
+                                    "code": "USER_CONFIRMATION_REQUIRED",
+                                    "reason": (
+                                        "place_order is blocked until the user explicitly confirms in a subsequent turn "
+                                        "after seeing preview_order."
+                                    ),
+                                }
 
-                        # Code-enforced confirmation gate: block place_order without prior-turn user confirmation
-                        if tc.name == "place_order" and blocked_by_session is None and not confirmed_this_turn:
-                            blocked_by_session = {
-                                "ok": False,
-                                "code": "USER_CONFIRMATION_REQUIRED",
-                                "reason": (
-                                    "place_order is blocked until the user explicitly confirms in a subsequent turn "
-                                    "after seeing preview_order."
-                                ),
-                            }
+                            if blocked_by_session is not None:
+                                res_data = blocked_by_session
+                            else:
+                                if tc.name == "place_order" and confirmed_this_turn and resolved_acks and not args.get("acknowledgements"):
+                                    args["acknowledgements"] = resolved_acks
+                                raw_res = await mcp_session.call_tool(tc.name, args)
+                                res_data = json.loads(raw_res.content[0].text)
 
-                        if blocked_by_session is not None:
-                            res_data = blocked_by_session
-                        else:
-                            if tc.name == "place_order" and confirmed_this_turn and resolved_acks and not args.get("acknowledgements"):
-                                args["acknowledgements"] = resolved_acks
-                            raw_res = await mcp_session.call_tool(tc.name, args)
-                            res_data = json.loads(raw_res.content[0].text)
+                            if tc.name == "search_restaurants":
+                                session.last_search_results = res_data
+                            elif tc.name == "add_to_cart" and res_data.get("ok"):
+                                latest_cart = res_data["cart"]
+                                session.last_dish_id = args.get("dish_id")
+                                session.last_restaurant_id = latest_cart.get("restaurant_id")
+                                session.pending_preview = None
+                                confirmed_this_turn = False
+                                await emit("cart", latest_cart)
+                            elif tc.name == "view_cart":
+                                latest_cart = res_data
+                                await emit("cart", latest_cart)
+                            elif tc.name == "preview_order" and res_data.get("ok"):
+                                res_data["first_confirmed"] = False
+                                session.pending_preview = res_data
+                                await emit("preview", res_data)
+                            elif tc.name == "place_order" and res_data.get("ok"):
+                                placed_order = res_data
+                                session.pending_preview = None
+                                await emit("order", placed_order)
 
-                        if tc.name == "search_restaurants":
-                            session.last_search_results = res_data
-                        elif tc.name == "add_to_cart" and res_data.get("ok"):
-                            latest_cart = res_data["cart"]
-                            session.last_dish_id = args.get("dish_id")
-                            session.last_restaurant_id = latest_cart.get("restaurant_id")
-                            session.pending_preview = None
-                            confirmed_this_turn = False
-                        elif tc.name == "view_cart":
-                            latest_cart = res_data
-                        elif tc.name == "preview_order" and res_data.get("ok"):
-                            res_data["first_confirmed"] = False
-                            session.pending_preview = res_data
-                        elif tc.name == "place_order" and res_data.get("ok"):
-                            placed_order = res_data
-                            session.pending_preview = None
-
-                        trace.append(
-                            {
+                            trace_entry = {
                                 "step": tool_calls_count,
                                 "tool": tc.name,
                                 "args": args,
@@ -440,18 +454,24 @@ async def run_genie_turn(
                                 "summary": _summarize_tool_result(tc.name, res_data if isinstance(res_data, dict) else {}),
                                 "result": res_data,
                             }
-                        )
-                        loop_messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "name": tc.name,
-                                "result": res_data,
-                            }
-                        )
+                            trace.append(trace_entry)
+                            await emit("trace", trace_entry)
+                            loop_messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.id,
+                                    "name": tc.name,
+                                    "result": res_data,
+                                }
+                            )
+                except Exception as exc:
+                    pending_llm_error = exc
 
-                if not final_reply:
-                    final_reply = "I've updated your request — please check your cart and let me know how you'd like to proceed."
+    if pending_llm_error is not None:
+        raise pending_llm_error
+
+    if not final_reply:
+        final_reply = "I've updated your request — please check your cart and let me know how you'd like to proceed."
 
     with session_factory() as db:
         latest_cart = cart_service.view_cart(

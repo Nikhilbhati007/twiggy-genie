@@ -1,9 +1,11 @@
 import json
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.agent.llm import LLMProviderError
 from app.agent.loop import run_genie_turn
 from app.agent.session import session_store
 from app.api.deps import extract_bearer_token, get_current_user
@@ -36,6 +38,7 @@ async def chat_endpoint(
     current_user: User = Depends(get_current_user),
 ):
     raw_token = extract_bearer_token(request.headers.get("authorization"))
+    llm_override = getattr(request.app.state, "llm_client_override", None)
     try:
         res = await run_genie_turn(
             fastapi_app=request.app,
@@ -46,7 +49,10 @@ async def chat_endpoint(
             user_message=payload.message,
             confirm_preview_id=payload.confirm_preview_id,
             acknowledgements=payload.acknowledgements,
+            llm_client=llm_override,
         )
+    except LLMProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
@@ -76,52 +82,63 @@ async def chat_stream_endpoint(
 ):
     raw_token = extract_bearer_token(request.headers.get("authorization"))
     session_factory = _get_session_factory(request)
+    llm_override = getattr(request.app.state, "llm_client_override", None)
 
     async def event_stream():
-        try:
-            res = await run_genie_turn(
-                fastapi_app=request.app,
-                session_factory=session_factory,
-                user=current_user,
-                raw_token=raw_token,
-                session_id=payload.session_id,
-                user_message=payload.message,
-                confirm_preview_id=payload.confirm_preview_id,
-                acknowledgements=payload.acknowledgements,
-            )
-        except RuntimeError as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
-            return
+        send_stream, receive_stream = anyio.create_memory_object_stream[tuple[str, dict]](64)
+        emitted_events: set[str] = set()
 
-        for item in res.tool_trace:
-            yield f"event: trace\ndata: {json.dumps(item)}\n\n"
+        async def _push_event(event_name: str, data: dict) -> None:
+            emitted_events.add(event_name)
+            await send_stream.send((event_name, data))
 
-        if res.cart is not None:
-            yield f"event: cart\ndata: {json.dumps(res.cart)}\n\n"
+        async def _worker() -> None:
+            try:
+                res = await run_genie_turn(
+                    fastapi_app=request.app,
+                    session_factory=session_factory,
+                    user=current_user,
+                    raw_token=raw_token,
+                    session_id=payload.session_id,
+                    user_message=payload.message,
+                    confirm_preview_id=payload.confirm_preview_id,
+                    acknowledgements=payload.acknowledgements,
+                    llm_client=llm_override,
+                    on_event=_push_event,
+                )
+                if res.cart is not None and "cart" not in emitted_events:
+                    await send_stream.send(("cart", res.cart))
+                if res.pending_preview is not None and "preview" not in emitted_events:
+                    await send_stream.send(("preview", res.pending_preview))
+                if res.order is not None and "order" not in emitted_events:
+                    await send_stream.send(("order", res.order))
+                if res.allergen_save_offer:
+                    await send_stream.send(("allergen_offer", {"allergens": res.allergen_save_offer}))
+                await send_stream.send(
+                    ("message", {"reply": res.reply, "asked_clarification": res.asked_clarification})
+                )
+                await send_stream.send(
+                    (
+                        "done",
+                        {
+                            "tool_calls": res.tool_calls_count,
+                            "latency_ms": res.latency_ms,
+                            "input_tokens": res.input_tokens,
+                            "output_tokens": res.output_tokens,
+                            "cost_usd": res.cost_usd,
+                        },
+                    )
+                )
+            except (LLMProviderError, RuntimeError) as exc:
+                await send_stream.send(("error", {"error": str(exc)}))
+            finally:
+                await send_stream.aclose()
 
-        if res.pending_preview is not None:
-            yield f"event: preview\ndata: {json.dumps(res.pending_preview)}\n\n"
-
-        if res.order is not None:
-            yield f"event: order\ndata: {json.dumps(res.order)}\n\n"
-
-        if res.allergen_save_offer:
-            yield f"event: allergen_offer\ndata: {json.dumps({'allergens': res.allergen_save_offer})}\n\n"
-
-        yield f"event: message\ndata: {json.dumps({'reply': res.reply, 'asked_clarification': res.asked_clarification})}\n\n"
-        yield (
-            "event: done\ndata: "
-            + json.dumps(
-                {
-                    "tool_calls": res.tool_calls_count,
-                    "latency_ms": res.latency_ms,
-                    "input_tokens": res.input_tokens,
-                    "output_tokens": res.output_tokens,
-                    "cost_usd": res.cost_usd,
-                }
-            )
-            + "\n\n"
-        )
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_worker)
+            async with receive_stream:
+                async for event_name, data in receive_stream:
+                    yield f"event: {event_name}\ndata: {json.dumps(data)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
@@ -146,4 +163,3 @@ def reset_chat_session(
 ):
     session_store.reset(current_user.id, session_id)
     return {"reset": True}
-

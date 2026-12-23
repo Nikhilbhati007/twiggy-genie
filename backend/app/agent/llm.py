@@ -7,11 +7,19 @@ from app.config import settings
 # List price USD per 1M tokens (input, output)
 MODEL_PRICING_PER_M: dict[str, tuple[float, float]] = {
     "gemini-2.5-flash": (0.15, 0.60),
+    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash-lite": (0.10, 0.40),
     "gemini-2.0-flash": (0.10, 0.40),
-    "llama-3.3-70b-versatile": (0.59, 0.79),
-    "llama-3.1-8b-instant": (0.05, 0.08),
+    "openai/gpt-oss-120b": (0.15, 0.60),
+    "openai/gpt-oss-20b": (0.075, 0.30),
     "mock": (0.0, 0.0),
 }
+
+
+class LLMProviderError(RuntimeError):
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass
@@ -33,6 +41,7 @@ class LLMResponse:
     text: str
     tool_calls: list[ToolCallSpec] = field(default_factory=list)
     usage: LLMUsage = field(default_factory=LLMUsage)
+    raw_parts: list[dict[str, Any]] | None = None
 
 
 def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -53,6 +62,26 @@ def _strip_additional_properties(schema: Any) -> Any:
     return schema
 
 
+def _sanitize_provider_error(provider: str, exc: httpx.HTTPStatusError) -> LLMProviderError:
+    upstream_status = exc.response.status_code
+    detail = ""
+    try:
+        body = exc.response.json()
+        err = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err, dict):
+            detail = str(err.get("message") or "")[:240]
+        elif isinstance(err, str):
+            detail = err[:240]
+    except Exception:
+        detail = exc.response.text[:240]
+
+    mapped_status = 429 if upstream_status == 429 else 502
+    return LLMProviderError(
+        f"{provider} request failed (HTTP {upstream_status}): {detail or 'upstream error'}",
+        status_code=mapped_status,
+    )
+
+
 class LLMClient:
     async def generate(
         self,
@@ -65,11 +94,17 @@ class LLMClient:
 
 
 class GeminiLLMClient(LLMClient):
-    def __init__(self, api_key: str, model: str):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        http_client: httpx.AsyncClient | None = None,
+    ):
         if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured")
+            raise LLMProviderError("GEMINI_API_KEY is not configured", status_code=503)
         self.api_key = api_key
         self.model = model
+        self._http_client = http_client
 
     async def generate(
         self,
@@ -79,38 +114,56 @@ class GeminiLLMClient(LLMClient):
         tools: list[dict[str, Any]],
     ) -> LLMResponse:
         contents: list[dict[str, Any]] = []
-        for msg in messages:
+        i = 0
+        while i < len(messages):
+            msg = messages[i]
             role = msg["role"]
             if role == "user":
                 contents.append({"role": "user", "parts": [{"text": msg["content"]}]})
+                i += 1
             elif role == "assistant":
-                parts: list[dict[str, Any]] = []
-                if msg.get("content"):
-                    parts.append({"text": msg["content"]})
-                for tc in msg.get("tool_calls", []):
-                    parts.append({"functionCall": {"name": tc["name"], "args": tc["arguments"]}})
-                if parts:
-                    contents.append({"role": "model", "parts": parts})
+                # Preserve exact raw parts (including thoughtSignature & thought blocks for Gemini 3+)
+                if msg.get("raw_parts"):
+                    contents.append({"role": "model", "parts": msg["raw_parts"]})
+                else:
+                    parts: list[dict[str, Any]] = []
+                    if msg.get("content"):
+                        parts.append({"text": msg["content"]})
+                    for tc in msg.get("tool_calls", []):
+                        part: dict[str, Any] = {
+                            "functionCall": {"name": tc["name"], "args": tc["arguments"]}
+                        }
+                        if tc.get("thought_signature"):
+                            part["thoughtSignature"] = tc["thought_signature"]
+                        parts.append(part)
+                    if parts:
+                        contents.append({"role": "model", "parts": parts})
+                i += 1
             elif role == "tool":
-                contents.append(
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "functionResponse": {
-                                    "name": msg["name"],
-                                    "response": {"result": msg["result"]},
-                                }
+                # Group consecutive tool responses into a single function turn for Gemini
+                func_parts: list[dict[str, Any]] = []
+                while i < len(messages) and messages[i]["role"] == "tool":
+                    tmsg = messages[i]
+                    func_parts.append(
+                        {
+                            "functionResponse": {
+                                "name": tmsg["name"],
+                                "response": {"result": tmsg["result"]},
                             }
-                        ],
-                    }
-                )
+                        }
+                    )
+                    i += 1
+                contents.append({"role": "function", "parts": func_parts})
+            else:
+                i += 1
 
         declarations = [
             {
                 "name": t["name"],
                 "description": t.get("description", ""),
-                "parameters": _strip_additional_properties(t.get("inputSchema", {"type": "object", "properties": {}})),
+                "parameters": _strip_additional_properties(
+                    t.get("inputSchema", {"type": "object", "properties": {}})
+                ),
             }
             for t in tools
         ]
@@ -124,17 +177,29 @@ class GeminiLLMClient(LLMClient):
             body["tools"] = [{"functionDeclarations": declarations}]
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(url, params={"key": self.api_key}, json=body)
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.post(url, headers={"x-goog-api-key": self.api_key}, json=body)
+            else:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    resp = await client.post(url, headers={"x-goog-api-key": self.api_key}, json=body)
             resp.raise_for_status()
             data = resp.json()
+        except httpx.TimeoutException as exc:
+            raise LLMProviderError("Gemini request timed out", status_code=504) from exc
+        except httpx.HTTPStatusError as exc:
+            raise _sanitize_provider_error("Gemini", exc) from exc
+        except httpx.RequestError as exc:
+            raise LLMProviderError(f"Gemini network error: {exc}", status_code=502) from exc
+        except ValueError as exc:
+            raise LLMProviderError("Gemini returned invalid JSON", status_code=502) from exc
 
         candidates = data.get("candidates") or []
         parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
         texts: list[str] = []
         tool_calls: list[ToolCallSpec] = []
         for idx, part in enumerate(parts):
-            if "text" in part and part["text"]:
+            if "text" in part and part["text"] and not part.get("thought"):
                 texts.append(part["text"])
             if "functionCall" in part:
                 fc = part["functionCall"]
@@ -157,15 +222,22 @@ class GeminiLLMClient(LLMClient):
                 output_tokens=out_tok,
                 cost_usd=estimate_cost_usd(self.model, in_tok, out_tok),
             ),
+            raw_parts=list(parts) if parts else None,
         )
 
 
 class GroqLLMClient(LLMClient):
-    def __init__(self, api_key: str, model: str):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        http_client: httpx.AsyncClient | None = None,
+    ):
         if not api_key:
-            raise RuntimeError("GROQ_API_KEY is not configured")
+            raise LLMProviderError("GROQ_API_KEY is not configured", status_code=503)
         self.api_key = api_key
         self.model = model
+        self._http_client = http_client
 
     async def generate(
         self,
@@ -225,16 +297,29 @@ class GroqLLMClient(LLMClient):
             body["tools"] = oai_tools
             body["tool_choice"] = "auto"
 
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json=body,
-            )
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.post(url, headers=headers, json=body)
+            else:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    resp = await client.post(url, headers=headers, json=body)
             resp.raise_for_status()
             data = resp.json()
+        except httpx.TimeoutException as exc:
+            raise LLMProviderError("Groq request timed out", status_code=504) from exc
+        except httpx.HTTPStatusError as exc:
+            raise _sanitize_provider_error("Groq", exc) from exc
+        except httpx.RequestError as exc:
+            raise LLMProviderError(f"Groq network error: {exc}", status_code=502) from exc
+        except ValueError as exc:
+            raise LLMProviderError("Groq returned invalid JSON", status_code=502) from exc
 
-        choice = data["choices"][0]["message"]
+        choices = data.get("choices") or []
+        if not choices:
+            raise LLMProviderError("Groq returned empty choices", status_code=502)
+        choice = choices[0]["message"]
         tool_calls: list[ToolCallSpec] = []
         for tc in choice.get("tool_calls") or []:
             raw_args = tc["function"].get("arguments") or "{}"
@@ -270,4 +355,7 @@ def get_llm_client(provider_override: str | None = None) -> LLMClient:
         return GeminiLLMClient(settings.gemini_api_key, settings.gemini_model)
     if provider == "groq":
         return GroqLLMClient(settings.groq_api_key, settings.groq_model)
-    raise ValueError(f"Unsupported LLM_PROVIDER '{provider}'. Expected 'gemini' or 'groq'.")
+    raise LLMProviderError(
+        f"Unsupported LLM_PROVIDER '{provider}'. Expected 'gemini' or 'groq'.",
+        status_code=500,
+    )
