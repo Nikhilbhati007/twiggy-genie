@@ -11,6 +11,15 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
 
 from app.db.models import Preview, User
+from app.mcp.schemas import (
+    AddToCartOutput,
+    CartViewOutput,
+    GetMenuOutput,
+    OrderStatusOutput,
+    PlaceOrderOutput,
+    PreviewOrderOutput,
+    SearchRestaurantsOutput,
+)
 from app.services import cart as cart_service
 from app.services import discovery as discovery_service
 from app.services import orders as order_service
@@ -61,7 +70,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
         ),
     )
 
-    @mcp.tool()
+    @mcp.tool(structured_output=True)
     def search_restaurants(
         query: str | None = None,
         cuisine: str | None = None,
@@ -70,11 +79,11 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
         max_eta: int | None = None,
         min_spice: int | None = None,
         exclude_allergens: list[str] | None = None,
-    ) -> dict:
+    ) -> SearchRestaurantsOutput:
         """Search open restaurants in the user's city returning ETA and policy-safe matching dishes."""
         with session_factory() as db:
             user = _require_user(db)
-            return discovery_service.search_restaurants(
+            data = discovery_service.search_restaurants(
                 db,
                 user,
                 query=query,
@@ -85,58 +94,62 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
                 min_spice=min_spice,
                 exclude_allergens=exclude_allergens,
             )
+            return SearchRestaurantsOutput.model_validate(data)
 
-    @mcp.tool()
-    def get_menu(restaurant_id: str) -> dict:
+    @mcp.tool(structured_output=True)
+    def get_menu(restaurant_id: str) -> GetMenuOutput:
         """Fetch a restaurant's menu with every dish marked allowed or blocked with reason."""
         with session_factory() as db:
             user = _require_user(db)
             try:
-                return discovery_service.get_menu(db, user, restaurant_id)
+                data = discovery_service.get_menu(db, user, restaurant_id)
+                return GetMenuOutput.model_validate({"ok": True, **data})
             except discovery_service.NotFoundError as exc:
-                return {"ok": False, "code": "RESTAURANT_NOT_FOUND", "reason": str(exc)}
+                return GetMenuOutput(ok=False, code="RESTAURANT_NOT_FOUND", reason=str(exc))
 
-    @mcp.tool()
+    @mcp.tool(structured_output=True)
     def add_to_cart(
         dish_id: str,
         quantity: int = 1,
         mode: Literal["add", "set"] = "add",
-    ) -> dict:
+    ) -> AddToCartOutput:
         """Add or update a dish in the user's cart after policy checks. mode='set' with quantity=0 removes the item."""
         with session_factory() as db:
             user = _require_user(db)
-            return cart_service.add_to_cart(
+            data = cart_service.add_to_cart(
                 db,
                 user,
                 dish_id=dish_id,
                 quantity=quantity,
                 mode=mode,
             )
+            return AddToCartOutput.model_validate(data)
 
-    @mcp.tool()
-    def view_cart() -> dict:
+    @mcp.tool(structured_output=True)
+    def view_cart() -> CartViewOutput:
         """View the user's active cart items, total, ETA, and any policy or budget warnings."""
         with session_factory() as db:
             user = _require_user(db)
-            return cart_service.view_cart(db, user)
+            data = cart_service.view_cart(db, user)
+            return CartViewOutput.model_validate(data)
 
-    @mcp.tool()
-    def preview_order() -> dict:
+    @mcp.tool(structured_output=True)
+    def preview_order() -> PreviewOrderOutput:
         """Create a 5-minute confirmation_id bound to cart, prices, and address, returning required acknowledgements."""
         with session_factory() as db:
             user = _require_user(db)
-            return order_service.preview_order(db, user)
+            data = order_service.preview_order(db, user)
+            return PreviewOrderOutput.model_validate(data)
 
-    @mcp.tool()
+    @mcp.tool(structured_output=True)
     async def place_order(
         confirmation_id: str,
         acknowledgements: list[str] | None = None,
         ctx: Context | None = None,
-    ) -> dict:
+    ) -> PlaceOrderOutput:
         """Place the order atomically using a valid confirmation_id and any required acknowledgements."""
         resolved_acks = list(acknowledgements or [])
 
-        # Optional MCP elicitation extra for external clients that advertise elicitation support
         if (
             ctx is not None
             and acknowledgements is None
@@ -155,35 +168,38 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
                             prompt += f" Required acknowledgements: {', '.join(preview.needs_ack)}."
                         elicit_res = await ctx.elicit(prompt, _ConfirmElicitation)
                         if elicit_res.action != "accept" or not (elicit_res.data and elicit_res.data.confirm):
-                            return {
-                                "ok": False,
-                                "code": "ELICITATION_DECLINED",
-                                "reason": "User declined order confirmation via MCP elicitation",
-                            }
+                            return PlaceOrderOutput(
+                                ok=False,
+                                code="ELICITATION_DECLINED",
+                                reason="User declined order confirmation via MCP elicitation",
+                            )
                         resolved_acks = list(preview.needs_ack or [])
 
         with session_factory() as db:
             user = _require_user(db)
-            return order_service.place_order(
+            data = order_service.place_order(
                 db,
                 user,
                 confirmation_id=confirmation_id,
                 acknowledgements=resolved_acks,
             )
+            return PlaceOrderOutput.model_validate(data)
 
-    @mcp.tool()
-    def track_order(order_id: str) -> dict:
+    @mcp.tool(structured_output=True)
+    def track_order(order_id: str) -> OrderStatusOutput:
         """Return computed live order status and ETA for an order belonging to the authenticated user."""
         with session_factory() as db:
             user = _require_user(db)
-            return order_service.track_order(db, user, order_id)
+            data = order_service.track_order(db, user, order_id)
+            return OrderStatusOutput.model_validate(data)
 
-    @mcp.tool()
-    def cancel_order(order_id: str) -> dict:
+    @mcp.tool(structured_output=True)
+    def cancel_order(order_id: str) -> OrderStatusOutput:
         """Cancel an order belonging to the authenticated user (allowed only in PLACED or ACCEPTED)."""
         with session_factory() as db:
             user = _require_user(db)
-            return order_service.cancel_order(db, user, order_id)
+            data = order_service.cancel_order(db, user, order_id)
+            return OrderStatusOutput.model_validate(data)
 
     return mcp
 
@@ -195,4 +211,3 @@ def build_mcp_http_app(mcp_server: MCPServer):
         json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-

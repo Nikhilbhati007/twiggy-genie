@@ -125,6 +125,10 @@ def test_mcp_full_order_flow_and_user_isolation(mcp_app_env):
                             "track_order",
                             "cancel_order",
                         }
+                        # Every MCP tool must expose an explicit output schema
+                        for t in tools_res.tools:
+                            assert t.output_schema is not None, f"Missing output_schema on {t.name}"
+                            assert t.output_schema.get("type") == "object"
 
                         # 1. Search spicy veg restaurants without peanuts
                         s_res = await session_a.call_tool("search_restaurants", {"min_spice": 4, "max_price": 400})
