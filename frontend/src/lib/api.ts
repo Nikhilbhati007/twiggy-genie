@@ -25,6 +25,43 @@ export interface UserProfile {
   is_eval: boolean;
 }
 
+export interface DishSummary {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  veg_type: "veg" | "egg" | "nonveg" | string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  prep_minutes: number;
+  rating: number;
+  eta_minutes: number;
+  allowed?: boolean;
+  blocked_reason?: string | null;
+}
+
+export interface RestaurantSummary {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  is_open_now?: boolean;
+  closed_reason?: string | null;
+  price_band: number;
+  eta_minutes: number | null;
+  dishes: DishSummary[];
+}
+
+export interface SearchRestaurantsResponse {
+  city: string;
+  count: number;
+  restaurants: RestaurantSummary[];
+}
+
 export interface CartItem {
   dish_id: string;
   name: string;
@@ -52,6 +89,7 @@ export interface ToolTraceStep {
   ok: boolean;
   summary: string;
   result: Record<string, unknown>;
+  duration_ms?: number;
 }
 
 export interface PreviewOrder {
@@ -191,6 +229,30 @@ export const getProfile = () => apiFetch<UserProfile>("/profile");
 export const updateProfile = (payload: Partial<UserProfile>) =>
   apiFetch<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(payload) });
 
+export const getRestaurants = (params?: {
+  query?: string;
+  cuisine?: string;
+  veg?: boolean;
+  max_price?: number;
+  min_rating?: number;
+  max_eta?: number;
+  min_spice?: number;
+}) => {
+  const search = new URLSearchParams();
+  if (params?.query) search.set("query", params.query);
+  if (params?.cuisine) search.set("cuisine", params.cuisine);
+  if (params?.veg) search.set("veg", "true");
+  if (params?.max_price) search.set("max_price", String(params.max_price));
+  if (params?.min_rating) search.set("min_rating", String(params.min_rating));
+  if (params?.max_eta) search.set("max_eta", String(params.max_eta));
+  if (params?.min_spice) search.set("min_spice", String(params.min_spice));
+  const qs = search.toString();
+  return apiFetch<SearchRestaurantsResponse>(`/restaurants${qs ? `?${qs}` : ""}`);
+};
+
+export const getRestaurantMenu = (restaurantId: string) =>
+  apiFetch<RestaurantSummary>(`/restaurants/${restaurantId}/menu`);
+
 export const getCart = () => apiFetch<CartView>("/cart");
 
 export const mutateCartItem = (dish_id: string, quantity: number, mode: "add" | "set" = "set") =>
@@ -209,21 +271,32 @@ export const placeOrderApi = (confirmation_id: string, acknowledgements: string[
 
 export const listOrders = () => apiFetch<{ orders: OrderRecord[] }>("/orders");
 export const trackOrder = (orderId: string) => apiFetch<OrderRecord>(`/orders/${orderId}`);
-export const cancelOrder = (orderId: string) => apiFetch<OrderRecord>(`/orders/${orderId}/cancel`, { method: "POST" });
+export const cancelOrder = (orderId: string) =>
+  apiFetch<OrderRecord>(`/orders/${orderId}/cancel`, { method: "POST" });
 
 export const getUsuals = () =>
   apiFetch<{ has_history: boolean; restaurants: UsualRestaurant[] }>("/orders/usuals");
 
 export const addUsualToCart = (restaurant_id?: string) =>
-  apiFetch<{ ok: boolean; restaurant_name: string; cart: CartView; skipped_items: Array<{ name: string; blocked_reason?: string }> }>(
-    "/orders/usuals/add",
-    { method: "POST", body: JSON.stringify(restaurant_id ? { restaurant_id } : {}) }
-  );
+  apiFetch<{
+    ok: boolean;
+    restaurant_name: string;
+    cart: CartView;
+    skipped_items: Array<{ name: string; blocked_reason?: string }>;
+  }>("/orders/usuals/add", {
+    method: "POST",
+    body: JSON.stringify(restaurant_id ? { restaurant_id } : {}),
+  });
 
 export const saveSessionAllergens = (allergens: string[]) =>
   apiFetch<{ allergens: string[] }>("/chat/save-allergens", {
     method: "POST",
     body: JSON.stringify({ allergens }),
+  });
+
+export const resetChatSession = (session_id = "web") =>
+  apiFetch<{ reset: boolean }>(`/chat/reset?session_id=${encodeURIComponent(session_id)}`, {
+    method: "POST",
   });
 
 export interface StreamCallbacks {
