@@ -39,6 +39,8 @@ export interface DishSummary {
   eta_minutes: number;
   allowed?: boolean;
   blocked_reason?: string | null;
+  score?: number;
+  match_reason?: string;
 }
 
 export interface RestaurantSummary {

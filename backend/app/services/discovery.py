@@ -5,6 +5,7 @@ from app.db.models import Dish, Restaurant, User
 from app.policy.rules import evaluate_dish_policy, is_restaurant_open_now
 from app.services.auth import normalize_allergens
 from app.services.eta import calculate_eta_minutes
+from app.services.recommender import load_user_taste_profile, rank_safe_dishes
 
 
 class NotFoundError(Exception):
@@ -69,6 +70,8 @@ def search_restaurants(
         stmt = stmt.where(Restaurant.rating >= min_rating)
 
     restaurants = list(db.scalars(stmt).all())
+    taste_profile = load_user_taste_profile(db, user.id)
+    effective_budget = max_price if max_price is not None else user.budget
     query_lower = query.strip().lower() if query and query.strip() else None
 
     results: list[dict] = []
@@ -128,7 +131,14 @@ def search_restaurants(
         if not safe_dishes:
             continue
 
-        safe_dishes.sort(key=lambda d: (-d["rating"], d["price"], d["eta_minutes"]))
+        safe_dishes = rank_safe_dishes(
+            safe_dishes,
+            restaurant_cuisine=rest.cuisine,
+            restaurant_rating=rest.rating,
+            taste_profile=taste_profile,
+            budget_limit=effective_budget,
+            min_spice_req=min_spice,
+        )
         best_eta = min(d["eta_minutes"] for d in safe_dishes)
         item = _restaurant_public_dict(rest, best_eta)
         item["dishes"] = safe_dishes

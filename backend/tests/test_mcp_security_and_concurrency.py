@@ -67,10 +67,14 @@ def test_concurrent_place_order_allows_exactly_one_order(env):
         barrier = Barrier(2)
 
         def _worker():
-            with SessionCls() as db_local:
-                u = db_local.get(User, user_id)
-                barrier.wait(timeout=5)
-                return order_service.place_order(db_local, u, confirmation_id=cid)
+            set_eval_ist_override(datetime(2026, 12, 22, 13, 0, tzinfo=IST))
+            try:
+                with SessionCls() as db_local:
+                    u = db_local.get(User, user_id)
+                    barrier.wait(timeout=5)
+                    return order_service.place_order(db_local, u, confirmation_id=cid)
+            finally:
+                set_eval_ist_override(None)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             f1 = pool.submit(_worker)

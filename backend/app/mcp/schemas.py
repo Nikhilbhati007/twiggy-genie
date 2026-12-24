@@ -13,6 +13,8 @@ class DishOut(BaseModel):
     prep_minutes: int
     rating: float
     eta_minutes: int
+    score: float | None = None
+    match_reason: str | None = None
 
 
 class RestaurantSearchItemOut(BaseModel):

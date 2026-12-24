@@ -61,6 +61,11 @@ export function DishCard({ dish, cuisine, adding = false, onAdd }: DishCardProps
                   Contains: {dish.allergens.join(", ")}
                 </span>
               )}
+              {dish.match_reason && !isBlocked && (
+                <span className="rounded-full bg-brand-soft/65 px-1.5 py-0.5 text-[10px] font-medium text-brand">
+                  {dish.match_reason}
+                </span>
+              )}
             </div>
           </div>
 
