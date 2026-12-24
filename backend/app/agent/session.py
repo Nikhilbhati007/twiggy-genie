@@ -138,6 +138,30 @@ def is_change_restaurant_request(text: str) -> bool:
     )
 
 
+def is_refinement_followup(text: str) -> bool:
+    """Return True when the message refines the previous search instead of requesting a brand-new dish."""
+    return bool(
+        re.search(
+            r"\b(make\s+it|make\s+them|keep\s+it|cheaper|less\s+expensive|lower\s+price|spicier|milder|same|instead|also|change\s+the\s+restaurant|another\s+restaurant|different\s+restaurant|sasta|sasti|teekha|kam\s+price|dusra|bina\s+pyaaz|bina\s+lehsun|jain(?:\s*-?\s*friendly)?)\b",
+            text,
+            re.I,
+        )
+    )
+
+
+def is_new_dish_request(text: str) -> bool:
+    """Detect standalone requests for a new dish (e.g. 'I want chole bhature') so stale filters don't leak."""
+    if is_refinement_followup(text):
+        return False
+    return bool(
+        re.search(
+            r"\b(i\s+want|i'?d\s+like|get\s+me|order|craving|show\s+me|find|looking\s+for|mujhe\s+chahiye|chahiye|khana\s+hai|suggest|recommend)\b",
+            text,
+            re.I,
+        )
+    )
+
+
 _CUISINE_KEYWORDS = [
     ("south indian", "South Indian"),
     ("north indian", "North Indian"),

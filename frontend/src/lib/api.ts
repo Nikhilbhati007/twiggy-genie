@@ -41,6 +41,7 @@ export interface DishSummary {
   blocked_reason?: string | null;
   score?: number;
   match_reason?: string;
+  exceeds_budget?: boolean;
 }
 
 export interface RestaurantSummary {
@@ -53,6 +54,7 @@ export interface RestaurantSummary {
   is_open: boolean;
   is_open_now?: boolean;
   closed_reason?: string | null;
+  exceeds_budget?: boolean;
   price_band: number;
   eta_minutes: number | null;
   dishes: DishSummary[];
@@ -62,6 +64,9 @@ export interface SearchRestaurantsResponse {
   city: string;
   count: number;
   restaurants: RestaurantSummary[];
+  empty_reason?: "budget_too_low" | "closest_match" | "closed_now" | "no_matching_dish" | string | null;
+  explanation?: string | null;
+  alternatives?: RestaurantSummary[];
 }
 
 export interface CartItem {

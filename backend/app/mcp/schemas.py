@@ -15,6 +15,7 @@ class DishOut(BaseModel):
     eta_minutes: int
     score: float | None = None
     match_reason: str | None = None
+    exceeds_budget: bool | None = None
 
 
 class RestaurantSearchItemOut(BaseModel):
@@ -25,6 +26,9 @@ class RestaurantSearchItemOut(BaseModel):
     rating: float
     open_hours: str
     is_open: bool
+    is_open_now: bool = True
+    closed_reason: str | None = None
+    exceeds_budget: bool | None = None
     price_band: int
     eta_minutes: int | None = None
     dishes: list[DishOut] = Field(default_factory=list)
@@ -34,6 +38,9 @@ class SearchRestaurantsOutput(BaseModel):
     city: str
     count: int
     restaurants: list[RestaurantSearchItemOut] = Field(default_factory=list)
+    empty_reason: str | None = None
+    explanation: str | None = None
+    alternatives: list[RestaurantSearchItemOut] = Field(default_factory=list)
 
 
 class MenuDishOut(DishOut):

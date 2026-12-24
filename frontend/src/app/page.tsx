@@ -433,6 +433,7 @@ export default function DashboardChatPage() {
     >
       <div className="flex h-full flex-col">
         <ChatWindow
+          user={user}
           messages={messages}
           loading={bootLoading}
           sending={sending}

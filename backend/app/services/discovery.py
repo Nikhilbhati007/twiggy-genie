@@ -28,7 +28,13 @@ def _dish_public_dict(dish: Dish, eta_minutes: int) -> dict:
     }
 
 
-def _restaurant_public_dict(restaurant: Restaurant, eta_minutes: int | None) -> dict:
+def _restaurant_public_dict(
+    restaurant: Restaurant,
+    eta_minutes: int | None,
+    *,
+    is_open_now: bool = True,
+    closed_reason: str | None = None,
+) -> dict:
     # Restaurant description is intentionally omitted to prevent prompt injection.
     return {
         "id": restaurant.id,
@@ -38,6 +44,8 @@ def _restaurant_public_dict(restaurant: Restaurant, eta_minutes: int | None) -> 
         "rating": restaurant.rating,
         "open_hours": restaurant.open_hours,
         "is_open": restaurant.is_open,
+        "is_open_now": is_open_now,
+        "closed_reason": closed_reason,
         "price_band": restaurant.price_band,
         "eta_minutes": eta_minutes,
     }
@@ -75,10 +83,13 @@ def search_restaurants(
     query_lower = query.strip().lower() if query and query.strip() else None
 
     results: list[dict] = []
+    closed_matches: list[dict] = []
+    above_budget_matches: list[dict] = []
+    token_matches: list[dict] = []
+    query_tokens = [tok for tok in (query_lower or "").split() if len(tok) >= 3]
+
     for rest in restaurants:
-        open_ok, _ = is_restaurant_open_now(rest.is_open, rest.open_hours, now_ist=now_ist)
-        if not open_ok:
-            continue
+        open_ok, closed_reason = is_restaurant_open_now(rest.is_open, rest.open_hours, now_ist=now_ist)
 
         rest_matches_query = (
             query_lower is not None
@@ -86,12 +97,12 @@ def search_restaurants(
         )
 
         safe_dishes: list[dict] = []
+        safe_over_budget: list[dict] = []
+        safe_token_dishes: list[dict] = []
         for dish in rest.dishes:
             if veg_only and dish.veg_type != "veg":
                 continue
             if jain_only and not (dish.veg_type == "veg" and dish.jain_friendly):
-                continue
-            if max_price is not None and dish.price > max_price:
                 continue
             if min_spice is not None and dish.spice_level < min_spice:
                 continue
@@ -122,33 +133,115 @@ def search_restaurants(
             if max_eta is not None and dish_eta > max_eta:
                 continue
 
-            if query_lower is not None and not rest_matches_query:
-                if query_lower not in dish.name.lower():
-                    continue
+            dish_name_lower = dish.name.lower()
+            exact_query_hit = (
+                query_lower is None
+                or rest_matches_query
+                or query_lower in dish_name_lower
+            )
+            if exact_query_hit:
+                if max_price is not None and dish.price > max_price:
+                    safe_over_budget.append({**_dish_public_dict(dish, dish_eta), "exceeds_budget": True})
+                else:
+                    safe_dishes.append(_dish_public_dict(dish, dish_eta))
+            elif query_tokens and any(tok in dish_name_lower or tok in rest.cuisine.lower() for tok in query_tokens):
+                if max_price is None or dish.price <= max_price:
+                    safe_token_dishes.append(_dish_public_dict(dish, dish_eta))
 
-            safe_dishes.append(_dish_public_dict(dish, dish_eta))
-
-        if not safe_dishes:
-            continue
-
-        safe_dishes = rank_safe_dishes(
-            safe_dishes,
-            restaurant_cuisine=rest.cuisine,
-            restaurant_rating=rest.rating,
-            taste_profile=taste_profile,
-            budget_limit=effective_budget,
-            min_spice_req=min_spice,
-        )
-        best_eta = min(d["eta_minutes"] for d in safe_dishes)
-        item = _restaurant_public_dict(rest, best_eta)
-        item["dishes"] = safe_dishes
-        results.append(item)
+        if open_ok:
+            if safe_dishes:
+                safe_dishes = rank_safe_dishes(
+                    safe_dishes,
+                    restaurant_cuisine=rest.cuisine,
+                    restaurant_rating=rest.rating,
+                    taste_profile=taste_profile,
+                    budget_limit=effective_budget,
+                    min_spice_req=min_spice,
+                )
+                best_eta = min(d["eta_minutes"] for d in safe_dishes)
+                item = _restaurant_public_dict(rest, best_eta, is_open_now=True)
+                item["dishes"] = safe_dishes
+                results.append(item)
+            elif safe_over_budget:
+                safe_over_budget = rank_safe_dishes(
+                    safe_over_budget,
+                    restaurant_cuisine=rest.cuisine,
+                    restaurant_rating=rest.rating,
+                    taste_profile=taste_profile,
+                    budget_limit=None,
+                    min_spice_req=min_spice,
+                )
+                best_eta = min(d["eta_minutes"] for d in safe_over_budget)
+                item = _restaurant_public_dict(rest, best_eta, is_open_now=True)
+                item["exceeds_budget"] = True
+                item["dishes"] = safe_over_budget
+                above_budget_matches.append(item)
+            elif safe_token_dishes:
+                safe_token_dishes = rank_safe_dishes(
+                    safe_token_dishes,
+                    restaurant_cuisine=rest.cuisine,
+                    restaurant_rating=rest.rating,
+                    taste_profile=taste_profile,
+                    budget_limit=effective_budget,
+                    min_spice_req=min_spice,
+                )
+                best_eta = min(d["eta_minutes"] for d in safe_token_dishes)
+                item = _restaurant_public_dict(rest, best_eta, is_open_now=True)
+                item["dishes"] = safe_token_dishes
+                token_matches.append(item)
+        elif safe_dishes:
+            best_eta = min(d["eta_minutes"] for d in safe_dishes)
+            item = _restaurant_public_dict(
+                rest,
+                best_eta,
+                is_open_now=False,
+                closed_reason=closed_reason or f"Closed right now (open {rest.open_hours} IST)",
+            )
+            item["dishes"] = sorted(safe_dishes, key=lambda d: (-d["rating"], d["price"]))
+            closed_matches.append(item)
 
     results.sort(key=lambda r: (-r["rating"], r["eta_minutes"] or 999))
+    above_budget_matches.sort(key=lambda r: (min(d["price"] for d in r["dishes"]), -r["rating"]))
+    token_matches.sort(key=lambda r: (-r["rating"], r["eta_minutes"] or 999))
+    closed_matches.sort(key=lambda r: (-r["rating"], r["eta_minutes"] or 999))
+
+    empty_reason: str | None = None
+    explanation: str | None = None
+    alternatives: list[dict] = []
+    if not results:
+        if above_budget_matches:
+            empty_reason = "budget_too_low"
+            min_alt_price = min(d["price"] for r in above_budget_matches for d in r["dishes"])
+            explanation = (
+                f"No exact matches within ₹{max_price}, but found {len(above_budget_matches)} open "
+                f"policy-safe restaurant(s) starting at ₹{min_alt_price}."
+            )
+            alternatives = above_budget_matches[:4]
+        elif token_matches:
+            empty_reason = "closest_match"
+            explanation = (
+                f"No exact match for '{query}', showing {len(token_matches)} closest open policy-safe option(s)."
+            )
+            alternatives = token_matches[:4]
+        elif closed_matches:
+            empty_reason = "closed_now"
+            hours = sorted({r["open_hours"] for r in closed_matches})
+            explanation = (
+                f"All {len(closed_matches)} matching restaurant(s) in {user.city} are currently closed "
+                f"(open {', '.join(hours)} IST)."
+            )
+            alternatives = closed_matches[:4]
+        else:
+            empty_reason = "no_matching_dish"
+            explanation = f"No restaurants or dishes matched your filters in {user.city}."
+
     return {
         "city": user.city,
         "count": len(results),
         "restaurants": results,
+        "empty_reason": empty_reason,
+        "explanation": explanation,
+        "alternatives": alternatives,
     }
 
 

@@ -5,13 +5,15 @@ import Link from "next/link";
 import { ToolActivity } from "@/components/agent/ToolActivity";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { SuggestedPrompts } from "@/components/chat/SuggestedPrompts";
+import { RecommendationLoadingState } from "@/components/recommendations/RecommendationLoadingState";
 import { BrandMark } from "@/components/ui/Icons";
-import type { OrderRecord, RestaurantSummary, ToolTraceStep } from "@/lib/api";
+import type { OrderRecord, RestaurantSummary, ToolTraceStep, UserProfile } from "@/lib/api";
 import type { StoredChatMessage } from "@/lib/storage";
 
 const ORDER_STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
 
 interface ChatWindowProps {
+  user?: UserProfile | null;
   messages: StoredChatMessage[];
   loading?: boolean;
   sending?: boolean;
@@ -33,6 +35,7 @@ interface ChatWindowProps {
 }
 
 export function ChatWindow({
+  user,
   messages,
   loading = false,
   sending = false,
@@ -116,11 +119,13 @@ export function ChatWindow({
               <MessageBubble
                 key={m.id}
                 message={m}
+                user={user}
                 addingDishId={addingDishId}
                 favourites={favourites}
                 onToggleFavourite={onToggleFavourite}
                 onAddDish={onAddDish}
                 onExploreRestaurant={onExploreRestaurant}
+                onSendPrompt={onSelectPrompt}
               />
             ))
           )}
@@ -136,6 +141,9 @@ export function ChatWindow({
                   <span className="typing-dot h-2 w-2 rounded-full bg-brand" />
                 </div>
                 <ToolActivity trace={liveTrace} isRunning defaultExpanded />
+                {liveTrace.some(
+                  (t) => t.tool === "search_restaurants" || t.tool === "get_menu"
+                ) && <RecommendationLoadingState />}
               </div>
             </div>
           )}

@@ -1,61 +1,93 @@
 "use client";
 
 import { ToolActivity } from "@/components/agent/ToolActivity";
-import { DishCard } from "@/components/restaurants/DishCard";
-import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
+import { DishRecommendationCard } from "@/components/recommendations/DishRecommendationCard";
+import { EmptySearchState } from "@/components/recommendations/EmptySearchState";
+import { RestaurantRecommendationList } from "@/components/recommendations/RestaurantRecommendationList";
 import { BrandMark } from "@/components/ui/Icons";
-import type { DishSummary, RestaurantSummary } from "@/lib/api";
+import type { DishSummary, RestaurantSummary, UserProfile } from "@/lib/api";
 import type { StoredChatMessage } from "@/lib/storage";
 
 interface MessageBubbleProps {
   message: StoredChatMessage;
+  user?: UserProfile | null;
   addingDishId?: string | null;
   favourites?: string[];
   onToggleFavourite?: (restaurantId: string) => void;
   onAddDish?: (dishId: string) => void;
   onExploreRestaurant?: (restaurant: RestaurantSummary) => void;
+  onSendPrompt?: (prompt: string) => void;
 }
 
-function extractDiscoveryResults(message: StoredChatMessage): {
+interface ExtractedDiscovery {
   restaurants: RestaurantSummary[];
-  menuDishes: Array<{ dish: DishSummary; cuisine?: string }>;
-} {
+  menuDishes: Array<{ dish: DishSummary; cuisine?: string; restaurantName?: string; closed?: boolean }>;
+  emptySearch: {
+    emptyReason?: string | null;
+    explanation?: string | null;
+    alternatives: RestaurantSummary[];
+  } | null;
+}
+
+function extractDiscoveryResults(message: StoredChatMessage): ExtractedDiscovery {
   const restaurants: RestaurantSummary[] = [];
-  const menuDishes: Array<{ dish: DishSummary; cuisine?: string }> = [];
-  if (!message.trace) return { restaurants, menuDishes };
+  const menuDishes: Array<{ dish: DishSummary; cuisine?: string; restaurantName?: string; closed?: boolean }> = [];
+  let emptySearch: ExtractedDiscovery["emptySearch"] = null;
+  if (!message.trace) return { restaurants, menuDishes, emptySearch };
 
   for (const step of message.trace) {
     if (!step.ok || !step.result) continue;
-    if (step.tool === "search_restaurants" && Array.isArray(step.result.restaurants)) {
-      const list = step.result.restaurants as unknown as RestaurantSummary[];
-      for (const r of list.slice(0, 3)) {
-        if (r && r.id && !restaurants.some((x) => x.id === r.id)) {
-          restaurants.push(r);
+    if (step.tool === "search_restaurants") {
+      const list = Array.isArray(step.result.restaurants)
+        ? (step.result.restaurants as unknown as RestaurantSummary[])
+        : [];
+      if (list.length > 0) {
+        for (const r of list.slice(0, 6)) {
+          if (r && r.id && !restaurants.some((x) => x.id === r.id)) {
+            restaurants.push(r);
+          }
         }
+        emptySearch = null;
+      } else if (restaurants.length === 0) {
+        const alts = Array.isArray(step.result.alternatives)
+          ? (step.result.alternatives as unknown as RestaurantSummary[])
+          : [];
+        emptySearch = {
+          emptyReason:
+            typeof step.result.empty_reason === "string" ? step.result.empty_reason : null,
+          explanation:
+            typeof step.result.explanation === "string" ? step.result.explanation : null,
+          alternatives: alts,
+        };
       }
     } else if (step.tool === "get_menu" && Array.isArray(step.result.dishes)) {
       const cuisine = typeof step.result.cuisine === "string" ? step.result.cuisine : undefined;
+      const restaurantName =
+        typeof step.result.name === "string" ? step.result.name : undefined;
+      const closed = step.result.open_now === false;
       const list = step.result.dishes as unknown as DishSummary[];
-      for (const d of list.slice(0, 4)) {
+      for (const d of list.slice(0, 6)) {
         if (d && d.id && !menuDishes.some((x) => x.dish.id === d.id)) {
-          menuDishes.push({ dish: d, cuisine });
+          menuDishes.push({ dish: d, cuisine, restaurantName, closed });
         }
       }
     }
   }
-  return { restaurants, menuDishes };
+  return { restaurants, menuDishes, emptySearch };
 }
 
 export function MessageBubble({
   message,
+  user,
   addingDishId,
   favourites = [],
   onToggleFavourite,
   onAddDish,
   onExploreRestaurant,
+  onSendPrompt,
 }: MessageBubbleProps) {
   const isUser = message.role === "user";
-  const { restaurants, menuDishes } = extractDiscoveryResults(message);
+  const { restaurants, menuDishes, emptySearch } = extractDiscoveryResults(message);
 
   if (isUser) {
     return (
@@ -80,48 +112,44 @@ export function MessageBubble({
           <ToolActivity trace={message.trace} />
         )}
 
-        {/* Real Restaurant Recommendations returned by MCP search_restaurants */}
+        {/* Exact Matching Restaurants & Dishes returned by MCP search_restaurants */}
         {restaurants.length > 0 && (
-          <div className="mt-3 max-w-[96%] space-y-2.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-              Matching Safe Options
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {restaurants.map((rest) => (
-                <RestaurantCard
-                  key={rest.id}
-                  restaurant={rest}
-                  compact
-                  isFavourite={favourites.includes(rest.id)}
-                  onToggleFavourite={onToggleFavourite}
-                  onSelect={onExploreRestaurant}
-                />
-              ))}
-            </div>
-            {restaurants[0].dishes && restaurants[0].dishes.length > 0 && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {restaurants[0].dishes.slice(0, 2).map((dish) => (
-                  <DishCard
-                    key={dish.id}
-                    dish={dish}
-                    cuisine={restaurants[0].cuisine}
-                    adding={addingDishId === dish.id}
-                    onAdd={onAddDish}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+          <RestaurantRecommendationList
+            restaurants={restaurants}
+            addingDishId={addingDishId}
+            favourites={favourites}
+            onToggleFavourite={onToggleFavourite}
+            onAddDish={onAddDish}
+            onExploreRestaurant={onExploreRestaurant}
+          />
+        )}
+
+        {/* Transparent Empty Search Explanation & Real Alternatives */}
+        {restaurants.length === 0 && emptySearch && (
+          <EmptySearchState
+            emptyReason={emptySearch.emptyReason}
+            explanation={emptySearch.explanation}
+            alternatives={emptySearch.alternatives}
+            user={user}
+            addingDishId={addingDishId}
+            favourites={favourites}
+            onToggleFavourite={onToggleFavourite}
+            onAddDish={onAddDish}
+            onExploreRestaurant={onExploreRestaurant}
+            onSendPrompt={onSendPrompt}
+          />
         )}
 
         {/* Real Menu Dishes returned by MCP get_menu */}
         {menuDishes.length > 0 && (
           <div className="mt-3 grid max-w-[96%] grid-cols-1 gap-2 sm:grid-cols-2">
-            {menuDishes.map(({ dish, cuisine }) => (
-              <DishCard
+            {menuDishes.map(({ dish, cuisine, restaurantName, closed }) => (
+              <DishRecommendationCard
                 key={dish.id}
                 dish={dish}
+                restaurantName={restaurantName}
                 cuisine={cuisine}
+                isRestaurantClosed={closed}
                 adding={addingDishId === dish.id}
                 onAdd={onAddDish}
               />
