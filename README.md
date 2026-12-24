@@ -11,7 +11,26 @@ flowchart LR
     SVC --> DB[("Neon Postgres / SQLite")]
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system and confirmation sequence diagrams, and [docs/API.md](docs/API.md) for the complete REST & MCP API reference (plus interactive OpenAPI docs at `/docs`).
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system and confirmation sequence diagrams, [docs/API.md](docs/API.md) for the REST & MCP API reference, [docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md) for MCP Inspector / Claude Desktop setup, and [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md) for honest mock vs. live Gemini/Groq results.
+
+### Database ER Diagram
+
+```mermaid
+erDiagram
+    USERS ||--o{ TOKENS : owns
+    USERS ||--o| CARTS : has
+    USERS ||--o{ PREVIEWS : creates
+    USERS ||--o{ ORDERS : places
+    USERS ||--o{ TELEMETRY_EVENTS : logs
+    RESTAURANTS ||--o{ DISHES : serves
+    RESTAURANTS ||--o{ CARTS : holds
+    RESTAURANTS ||--o{ ORDERS : fulfills
+    CARTS ||--o{ CART_ITEMS : contains
+    DISHES ||--o{ CART_ITEMS : references
+    PREVIEWS ||--o| ORDERS : locks
+    ORDERS ||--o{ ORDER_ITEMS : contains
+    DISHES ||--o{ ORDER_ITEMS : snapshot
+```
 
 ---
 
