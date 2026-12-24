@@ -54,6 +54,7 @@ def search_restaurants(
     min_spice: int | None = None,
     exclude_allergens: list[str] | None = None,
     veg_only: bool | None = None,
+    jain_only: bool | None = None,
     now_ist: datetime | None = None,
 ) -> dict:
     extra_allergens = normalize_allergens(exclude_allergens or [])
@@ -84,6 +85,8 @@ def search_restaurants(
         safe_dishes: list[dict] = []
         for dish in rest.dishes:
             if veg_only and dish.veg_type != "veg":
+                continue
+            if jain_only and not (dish.veg_type == "veg" and dish.jain_friendly):
                 continue
             if max_price is not None and dish.price > max_price:
                 continue

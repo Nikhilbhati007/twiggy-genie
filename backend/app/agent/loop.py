@@ -14,8 +14,14 @@ from app.agent.session import (
     GenieSession,
     extract_allergens_from_text,
     extract_budget_from_text,
+    extract_cuisine_from_text,
+    extract_ordinal_index,
+    is_change_restaurant_request,
+    is_cheaper_request,
     is_confirmation_reply,
+    is_jain_request,
     is_missing_referent,
+    is_spicy_request,
     is_vague_no_intent,
     session_store,
 )
@@ -232,6 +238,22 @@ async def run_genie_turn(
     req_budget = extract_budget_from_text(user_message)
     if req_budget is not None:
         session.request_budget = req_budget
+    if is_spicy_request(user_message):
+        session.active_min_spice = max(session.active_min_spice or 0, 4)
+    if is_jain_request(user_message):
+        session.active_jain_only = True
+    mentioned_cuisine = extract_cuisine_from_text(user_message)
+    if mentioned_cuisine is not None:
+        session.active_cuisine = mentioned_cuisine
+    if is_cheaper_request(user_message) and session.last_shown_dishes:
+        prices = [int(d["price"]) for d in session.last_shown_dishes if d.get("price") is not None]
+        if prices:
+            cheaper_cap = max(50, min(prices) - 1)
+            session.request_budget = min(session.request_budget, cheaper_cap) if session.request_budget else cheaper_cap
+    if is_change_restaurant_request(user_message) and session.last_restaurant_id:
+        if session.last_restaurant_id not in session.excluded_restaurant_ids:
+            session.excluded_restaurant_ids.append(session.last_restaurant_id)
+    ordinal_idx = extract_ordinal_index(user_message)
 
     unsaved_allergens = [a for a in session.session_allergens if a not in (user.allergens or [])]
     newly_offered = [a for a in unsaved_allergens if a not in session.offered_allergens]
@@ -382,7 +404,29 @@ async def run_genie_turn(
                     f"User profile: city={user.city}, diet={user.diet}, profile_allergens={user.allergens or []}, profile_budget={user.budget}, address='{user.address}'.",
                     f"Active session allergens (must exclude): {session.session_allergens}.",
                     f"Active request budget: {session.request_budget}.",
+                    f"Active session filters: min_spice={session.active_min_spice}, jain_only={session.active_jain_only}, cuisine={session.active_cuisine}.",
                 ]
+                if session.excluded_restaurant_ids:
+                    context_notes.append(
+                        f"Excluded restaurant IDs (user asked to change restaurant): {session.excluded_restaurant_ids}."
+                    )
+                if initial_cart.get("items"):
+                    indexed_cart = [
+                        f"[{idx + 1}] {it['dish_id']} {it['name']} (qty {it['quantity']}, ₹{it['unit_price']})"
+                        for idx, it in enumerate(initial_cart["items"])
+                    ]
+                    context_notes.append(f"Current cart items (1-indexed): {'; '.join(indexed_cart)}.")
+                    if ordinal_idx is not None and ordinal_idx < len(initial_cart["items"]):
+                        ref_item = initial_cart["items"][ordinal_idx]
+                        context_notes.append(
+                            f"User referenced ordinal #{ordinal_idx + 1} -> cart item {ref_item['dish_id']} ({ref_item['name']})."
+                        )
+                elif session.last_shown_dishes:
+                    indexed_shown = [
+                        f"[{idx + 1}] {d['id']} {d['name']} ({d['restaurant_id']}, ₹{d['price']})"
+                        for idx, d in enumerate(session.last_shown_dishes[:6])
+                    ]
+                    context_notes.append(f"Last shown dishes (1-indexed): {'; '.join(indexed_shown)}.")
                 if prior_preview:
                     context_notes.append(
                         f"Pending preview from previous turn: confirmation_id={prior_preview['confirmation_id']}, "
@@ -442,6 +486,12 @@ async def run_genie_turn(
                                     )
                                 if session.request_budget is not None and args.get("max_price") is None:
                                     args["max_price"] = session.request_budget
+                                if session.active_min_spice is not None and args.get("min_spice") is None:
+                                    args["min_spice"] = session.active_min_spice
+                                if session.active_jain_only and args.get("jain_only") is None:
+                                    args["jain_only"] = True
+                                if session.active_cuisine and not args.get("cuisine"):
+                                    args["cuisine"] = session.active_cuisine
 
                             blocked_by_session: dict[str, Any] | None = None
                             if tc.name == "add_to_cart" and session.session_allergens and not (args.get("mode") == "set" and args.get("quantity") == 0):
@@ -531,6 +581,19 @@ async def run_genie_turn(
 
                             if tc.name == "search_restaurants":
                                 session.last_search_results = res_data
+                                if isinstance(res_data, dict) and res_data.get("restaurants"):
+                                    shown: list[dict[str, Any]] = []
+                                    for r_item in res_data["restaurants"][:6]:
+                                        for d_item in (r_item.get("dishes") or [])[:2]:
+                                            shown.append(
+                                                {
+                                                    "id": d_item.get("id"),
+                                                    "name": d_item.get("name"),
+                                                    "price": d_item.get("price"),
+                                                    "restaurant_id": r_item.get("id"),
+                                                }
+                                            )
+                                    session.last_shown_dishes = shown
                             elif tc.name == "add_to_cart" and res_data.get("ok"):
                                 latest_cart = res_data["cart"]
                                 session.last_dish_id = args.get("dish_id")

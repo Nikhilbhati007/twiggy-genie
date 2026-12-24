@@ -59,6 +59,11 @@ class GenieSession:
     history: list[dict[str, Any]] = field(default_factory=list)
     session_allergens: list[str] = field(default_factory=list)
     request_budget: int | None = None
+    active_min_spice: int | None = None
+    active_jain_only: bool = False
+    active_cuisine: str | None = None
+    excluded_restaurant_ids: list[str] = field(default_factory=list)
+    last_shown_dishes: list[dict[str, Any]] = field(default_factory=list)
     last_search_results: dict[str, Any] | None = None
     pending_preview: dict[str, Any] | None = None
     last_dish_id: str | None = None
@@ -113,6 +118,58 @@ def extract_eta_from_text(text: str) -> int | None:
 
 def is_spicy_request(text: str) -> bool:
     return bool(re.search(r"\b(spicy|teekha|teekhi|chatpata|masaledar|hot|mirchi|tez)\b", text, re.I))
+
+
+def is_jain_request(text: str) -> bool:
+    return bool(re.search(r"\b(jain(?:\s*-?\s*friendly)?|no\s+onion|no\s+garlic|bina\s+pyaaz|bina\s+lehsun)\b", text, re.I))
+
+
+def is_cheaper_request(text: str) -> bool:
+    return bool(re.search(r"\b(cheaper|less\s+expensive|lower\s+price|sasta|sasti|kam\s+price|kam\s+daam|budget\s+friendly)\b", text, re.I))
+
+
+def is_change_restaurant_request(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(change(?:\s+the)?\s+restaurant|different\s+restaurant|another\s+restaurant|switch\s+restaurant|dusra\s+restaurant|koi\s+aur\s+restaurant)\b",
+            text,
+            re.I,
+        )
+    )
+
+
+_CUISINE_KEYWORDS = [
+    ("south indian", "South Indian"),
+    ("north indian", "North Indian"),
+    ("biryani", "Biryani"),
+    ("chinese", "Chinese"),
+    ("desserts", "Desserts"),
+    ("dessert", "Desserts"),
+    ("seafood", "Seafood"),
+    ("healthy", "Healthy"),
+]
+
+
+def extract_cuisine_from_text(text: str) -> str | None:
+    lowered = text.lower()
+    for needle, canonical in _CUISINE_KEYWORDS:
+        if needle in lowered:
+            return canonical
+    return None
+
+
+def extract_ordinal_index(text: str) -> int | None:
+    lowered = text.lower()
+    mapping = [
+        (r"\b(first|1st|pehla|pehli)\b", 0),
+        (r"\b(second|2nd|dusra|dusri)\b", 1),
+        (r"\b(third|3rd|teesra|teesri)\b", 2),
+        (r"\b(fourth|4th|chautha)\b", 3),
+    ]
+    for pattern, idx in mapping:
+        if re.search(pattern, lowered):
+            return idx
+    return None
 
 
 def is_confirmation_reply(text: str) -> bool:

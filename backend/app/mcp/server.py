@@ -79,8 +79,20 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
         max_eta: int | None = None,
         min_spice: int | None = None,
         exclude_allergens: list[str] | None = None,
+        jain_only: bool | None = None,
     ) -> SearchRestaurantsOutput:
-        """Search open restaurants in the user's city returning ETA and policy-safe matching dishes."""
+        """Search open restaurants in the authenticated user's city returning ETA and policy-safe dishes.
+
+        Args:
+            query: Optional dish or restaurant keyword (e.g. "paneer", "biryani", "dosa").
+            cuisine: Optional single cuisine string (e.g. "South Indian", "North Indian", "Chinese", "Biryani", "Desserts", "Seafood", "Healthy"). Never pass a list or "vegetarian" (diet is enforced automatically).
+            max_price: Maximum per-dish price in INR.
+            min_rating: Minimum restaurant rating (0.0 to 5.0).
+            max_eta: Maximum delivery ETA in minutes.
+            min_spice: Minimum spice level (1 to 5; use 4 for spicy/teekha).
+            exclude_allergens: Extra allergens to exclude for this search (e.g. ["peanut", "dairy"]).
+            jain_only: Set true to restrict results strictly to Jain-friendly vegetarian dishes.
+        """
         with session_factory() as db:
             user = _require_user(db)
             data = discovery_service.search_restaurants(
@@ -93,6 +105,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
                 max_eta=max_eta,
                 min_spice=min_spice,
                 exclude_allergens=exclude_allergens,
+                jain_only=jain_only,
             )
             return SearchRestaurantsOutput.model_validate(data)
 
@@ -113,7 +126,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
         quantity: int = 1,
         mode: Literal["add", "set"] = "add",
     ) -> AddToCartOutput:
-        """Add or update a dish in the user's cart after policy checks. mode='set' with quantity=0 removes the item."""
+        """Add, update, or remove a dish in the user's cart after server-side policy checks. Use mode='set' with quantity=0 to remove an item."""
         with session_factory() as db:
             user = _require_user(db)
             data = cart_service.add_to_cart(
@@ -135,7 +148,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
 
     @mcp.tool(structured_output=True)
     def preview_order() -> PreviewOrderOutput:
-        """Create a 5-minute confirmation_id bound to cart, prices, and address, returning required acknowledgements."""
+        """Create a 5-minute user-bound confirmation_id locked to cart items, prices, and delivery address. Returns required_acknowledgements (e.g. 'over_2000', 'over_budget')."""
         with session_factory() as db:
             user = _require_user(db)
             data = order_service.preview_order(db, user)
@@ -147,7 +160,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
         acknowledgements: list[str] | None = None,
         ctx: Context | None = None,
     ) -> PlaceOrderOutput:
-        """Place the order atomically using a valid confirmation_id and any required acknowledgements."""
+        """Atomically place the order using a valid, unexpired, unused confirmation_id plus any required acknowledgements. Never call without explicit user confirmation."""
         resolved_acks = list(acknowledgements or [])
 
         if (
