@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { BrandMark, IconShield } from "@/components/ui/Icons";
-import { CANONICAL_ALLERGENS, CITIES, DIETS, login, signup } from "@/lib/api";
+import { BrandMark, IconShield, IconSpark } from "@/components/ui/Icons";
+import { CANONICAL_ALLERGENS, CITIES, DIETS, login, signup, startDemoSession } from "@/lib/api";
 import { CITY_LOCALITIES } from "@/lib/storage";
 
 export default function AuthPage() {
@@ -18,6 +18,20 @@ export default function AuthPage() {
   const [budget, setBudget] = useState<string>("500");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  async function handleDemo() {
+    setError(null);
+    setDemoLoading(true);
+    try {
+      await startDemoSession();
+      router.push("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start demo session");
+    } finally {
+      setDemoLoading(false);
+    }
+  }
 
   function toggleAllergen(item: string) {
     setAllergens((prev) =>
@@ -292,12 +306,27 @@ export default function AuthPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || demoLoading}
               className="w-full rounded-xl bg-brand py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-hover disabled:opacity-50"
             >
               {loading ? "Please wait…" : mode === "login" ? "Log in" : "Create Account"}
             </button>
           </form>
+
+          <div className="mt-4 border-t border-surface-border pt-4">
+            <button
+              type="button"
+              onClick={handleDemo}
+              disabled={loading || demoLoading}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-accent/50 bg-accent-soft/70 py-2.5 text-xs font-semibold text-ink transition hover:bg-accent-soft disabled:opacity-50"
+            >
+              <IconSpark className="h-3.5 w-3.5 text-accent" />
+              {demoLoading ? "Starting sandbox…" : "Try Live Demo (No Signup)"}
+            </button>
+            <p className="mt-1.5 text-center text-[10px] text-ink-secondary">
+              Opens an isolated sandbox account (veg, peanut-free, ₹600 budget) with simulated orders.
+            </p>
+          </div>
         </div>
       </div>
     </div>

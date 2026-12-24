@@ -115,6 +115,14 @@ export function MainLayout({
                   )}
                   <IconChevronDown className="h-3 w-3 shrink-0 text-ink-secondary" />
                 </button>
+                {user.is_eval && (
+                  <span
+                    title="Isolated sandbox account — orders are simulated"
+                    className="hidden rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent sm:inline-flex"
+                  >
+                    Sandbox
+                  </span>
+                )}
                 <span className="hidden rounded-full bg-brand-soft px-2.5 py-1 text-[11px] font-semibold capitalize text-brand sm:inline-flex">
                   {user.diet}
                 </span>

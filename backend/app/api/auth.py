@@ -1,11 +1,12 @@
+from datetime import datetime, timedelta, timezone
 import secrets
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.api.deps import extract_bearer_token, get_current_user
 from app.config import settings
-from app.db.models import User
+from app.db.models import Order, OrderItem, Preview, Restaurant, User
 from app.db.session import get_db
 from app.services.auth import (
     hash_password,
@@ -257,6 +258,91 @@ def mint_eval_token(
     db.add(user)
     db.flush()
     raw_token, token_row = issue_token(db, user, ttl_days=7)
+    db.commit()
+    db.refresh(user)
+    return AuthResponse(token=raw_token, expires_at=token_row.expires_at.isoformat(), user=_to_profile(user))
+
+
+def _seed_demo_history(db: Session, user: User) -> None:
+    """Seed up to 2 past simulated orders using real veg/peanut-free Bengaluru dishes for demo UX."""
+    now = datetime.now(timezone.utc)
+    rests = db.scalars(
+        select(Restaurant)
+        .options(selectinload(Restaurant.dishes))
+        .where(Restaurant.city == user.city, Restaurant.is_open.is_(True))
+        .order_by(Restaurant.rating.desc())
+        .limit(8)
+    ).all()
+    safe_picks = []
+    for rest in rests:
+        dishes = [
+            d
+            for d in rest.dishes
+            if d.veg_type == "veg" and "peanut" not in (d.allergens or []) and d.price <= 450
+        ]
+        if dishes:
+            safe_picks.append((rest, sorted(dishes, key=lambda x: -x.rating)[0]))
+        if len(safe_picks) >= 2:
+            break
+
+    for idx, (rest, dish) in enumerate(safe_picks):
+        placed = now - timedelta(days=3 - idx, hours=2)
+        prev_id = f"demo_prev_{secrets.token_hex(6)}"
+        ord_id = f"ORD-D{secrets.token_hex(4).upper()}"
+        preview = Preview(
+            id=prev_id,
+            user_id=user.id,
+            cart_hash=f"demo_hash_{idx}",
+            total=dish.price,
+            address=user.address,
+            needs_ack=[],
+            expires_at=placed + timedelta(minutes=5),
+            used_at=placed,
+            created_at=placed - timedelta(seconds=30),
+        )
+        db.add(preview)
+        db.flush()
+        order = Order(
+            id=ord_id,
+            user_id=user.id,
+            restaurant_id=rest.id,
+            preview_id=prev_id,
+            total=dish.price,
+            address=user.address,
+            eta_minutes=30,
+            placed_at=placed,
+        )
+        db.add(order)
+        db.flush()
+        db.add(
+            OrderItem(
+                order_id=ord_id,
+                dish_id=dish.id,
+                dish_name=dish.name,
+                unit_price=dish.price,
+                quantity=1,
+            )
+        )
+
+
+@router.post("/auth/demo", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def start_demo_session(db: Session = Depends(get_db)):
+    """Create a fresh isolated sandbox account pre-populated with simulated past orders."""
+    demo_email = f"sandbox_{secrets.token_hex(6)}@demo.twiggy.local"
+    user = User(
+        email=demo_email,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        city="Bengaluru",
+        address="100 Feet Road, Indiranagar",
+        diet="veg",
+        allergens=["peanut"],
+        budget=600,
+        is_eval=True,
+    )
+    db.add(user)
+    db.flush()
+    _seed_demo_history(db, user)
+    raw_token, token_row = issue_token(db, user, ttl_days=1)
     db.commit()
     db.refresh(user)
     return AuthResponse(token=raw_token, expires_at=token_row.expires_at.isoformat(), user=_to_profile(user))

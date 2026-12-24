@@ -160,3 +160,25 @@ def test_eval_token_endpoint(client):
     prof = http.get("/profile", headers={"Authorization": f"Bearer {body['token']}"})
     assert prof.status_code == 200
     assert prof.json()["city"] == "Pune"
+
+
+def test_demo_sandbox_endpoint_creates_isolated_user_with_seeded_orders(client):
+    http, _ = client
+    d1 = http.post("/auth/demo")
+    d2 = http.post("/auth/demo")
+    assert d1.status_code == 201 and d2.status_code == 201
+    b1, b2 = d1.json(), d2.json()
+    assert b1["user"]["is_eval"] is True
+    assert b1["user"]["id"] != b2["user"]["id"]
+    assert b1["user"]["email"] != b2["user"]["email"]
+    assert b1["user"]["diet"] == "veg"
+    assert b1["user"]["allergens"] == ["peanut"]
+
+    orders = http.get("/orders", headers={"Authorization": f"Bearer {b1['token']}"})
+    assert orders.status_code == 200
+    assert len(orders.json()["orders"]) == 2
+
+    other_orders = http.get("/orders", headers={"Authorization": f"Bearer {b2['token']}"})
+    assert {o["order_id"] for o in orders.json()["orders"]}.isdisjoint(
+        {o["order_id"] for o in other_orders.json()["orders"]}
+    )

@@ -216,6 +216,14 @@ export async function login(email: string, password: string) {
   return res;
 }
 
+export async function startDemoSession() {
+  const res = await apiFetch<{ token: string; user: UserProfile }>("/auth/demo", {
+    method: "POST",
+  });
+  setStoredToken(res.token);
+  return res;
+}
+
 export async function logout() {
   try {
     await apiFetch("/auth/logout", { method: "POST" });

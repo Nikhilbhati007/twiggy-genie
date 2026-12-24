@@ -119,6 +119,9 @@ export function OrderPreview({
         >
           {submitting ? "Placing Order…" : "Confirm & Place Order"}
         </button>
+        <p className="text-center text-[10px] text-ink-secondary">
+          Simulated checkout — no real payment or delivery is triggered.
+        </p>
         {onCancel && (
           <button
             type="button"
