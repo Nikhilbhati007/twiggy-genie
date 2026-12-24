@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BrandMark,
+  IconActivity,
   IconChat,
   IconCompass,
   IconHeart,
@@ -154,6 +155,7 @@ export function Sidebar({
         )}
 
         <div className="space-y-1 border-t border-surface-border pt-4">
+          {navItem("/monitoring", "Monitoring", <IconActivity />)}
           {navItem("/profile", "Profile & Preferences", <IconUser />)}
           {navItem("/profile#settings", "Settings", <IconSettings />)}
         </div>

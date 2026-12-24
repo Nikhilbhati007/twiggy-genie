@@ -28,6 +28,7 @@ from app.agent.session import (
 from app.db.models import Dish, Restaurant, User
 from app.policy.rules import evaluate_dish_policy
 from app.services import cart as cart_service
+from app.services import telemetry as telemetry_service
 from app.services import usuals as usuals_service
 
 SYSTEM_PROMPT = """You are Twiggy Genie, a helpful food-ordering concierge (supporting English and Hinglish).
@@ -450,10 +451,41 @@ async def run_genie_turn(
 
                 try:
                     for _ in range(MAX_TOOL_ROUNDS):
-                        llm_resp = await client.generate(
-                            system_prompt=SYSTEM_PROMPT,
-                            messages=loop_messages,
-                            tools=tools_schema,
+                        llm_provider_name = type(client).__name__.replace("LLMClient", "").lower() or "unknown"
+                        llm_model_name = str(getattr(client, "model", llm_provider_name))
+                        llm_t0 = time.perf_counter()
+                        try:
+                            llm_resp = await client.generate(
+                                system_prompt=SYSTEM_PROMPT,
+                                messages=loop_messages,
+                                tools=tools_schema,
+                            )
+                        except Exception as llm_exc:
+                            telemetry_service.record_event(
+                                session_factory,
+                                event_type="llm_call",
+                                name="generate",
+                                provider=llm_provider_name,
+                                model=llm_model_name,
+                                user_id=user.id,
+                                ok=False,
+                                error_code=str(getattr(llm_exc, "status_code", "LLM_ERROR")),
+                                latency_ms=int((time.perf_counter() - llm_t0) * 1000),
+                            )
+                            raise
+                        llm_ms = int((time.perf_counter() - llm_t0) * 1000)
+                        telemetry_service.record_event(
+                            session_factory,
+                            event_type="llm_call",
+                            name="generate",
+                            provider=llm_provider_name,
+                            model=llm_model_name,
+                            user_id=user.id,
+                            ok=True,
+                            latency_ms=llm_ms,
+                            input_tokens=llm_resp.usage.input_tokens,
+                            output_tokens=llm_resp.usage.output_tokens,
+                            cost_usd=llm_resp.usage.cost_usd,
                         )
                         total_in += llm_resp.usage.input_tokens
                         total_out += llm_resp.usage.output_tokens
@@ -571,6 +603,7 @@ async def run_genie_turn(
                                     ),
                                 }
 
+                            tool_t0 = time.perf_counter()
                             if blocked_by_session is not None:
                                 res_data = blocked_by_session
                             else:
@@ -578,6 +611,28 @@ async def run_genie_turn(
                                     args["acknowledgements"] = resolved_acks
                                 raw_res = await mcp_session.call_tool(tc.name, args)
                                 res_data = _parse_mcp_tool_result(raw_res)
+                            tool_ms = int((time.perf_counter() - tool_t0) * 1000)
+                            tool_ok = bool(res_data.get("ok", True)) if isinstance(res_data, dict) else True
+                            tool_err_code = res_data.get("code") if (not tool_ok and isinstance(res_data, dict)) else None
+                            telemetry_service.record_event(
+                                session_factory,
+                                event_type="mcp_tool",
+                                name=tc.name,
+                                user_id=user.id,
+                                ok=tool_ok,
+                                error_code=tool_err_code,
+                                latency_ms=tool_ms,
+                            )
+                            if tc.name == "place_order":
+                                telemetry_service.record_event(
+                                    session_factory,
+                                    event_type="order_attempt",
+                                    name="place_order",
+                                    user_id=user.id,
+                                    ok=tool_ok,
+                                    error_code=tool_err_code,
+                                    latency_ms=tool_ms,
+                                )
 
                             if tc.name == "search_restaurants":
                                 session.last_search_results = res_data
@@ -617,7 +672,8 @@ async def run_genie_turn(
                                 "step": tool_calls_count,
                                 "tool": tc.name,
                                 "args": args,
-                                "ok": bool(res_data.get("ok", True)) if isinstance(res_data, dict) else True,
+                                "ok": tool_ok,
+                                "duration_ms": tool_ms,
                                 "summary": _summarize_tool_result(tc.name, res_data if isinstance(res_data, dict) else {}),
                                 "result": res_data,
                             }

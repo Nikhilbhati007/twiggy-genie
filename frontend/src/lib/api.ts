@@ -237,6 +237,65 @@ export const getProfile = () => apiFetch<UserProfile>("/profile");
 export const updateProfile = (payload: Partial<UserProfile>) =>
   apiFetch<UserProfile>("/profile", { method: "PUT", body: JSON.stringify(payload) });
 
+export interface MetricsSummary {
+  scope: "user" | "global";
+  total_events_sampled: number;
+  mcp_tools: {
+    total_calls: number;
+    ok: number;
+    failed: number;
+    error_rate_pct: number;
+    avg_latency_ms: number;
+    breakdown: Array<{
+      tool: string;
+      calls: number;
+      ok: number;
+      failed: number;
+      error_rate_pct: number;
+      avg_latency_ms: number;
+    }>;
+  };
+  llm: {
+    total_calls: number;
+    failed: number;
+    total_input_tokens: number;
+    total_output_tokens: number;
+    total_cost_usd: number;
+    avg_latency_ms: number;
+    breakdown: Array<{
+      provider: string;
+      model: string;
+      calls: number;
+      failed: number;
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+      avg_latency_ms: number;
+    }>;
+  };
+  orders: {
+    total_attempts: number;
+    succeeded: number;
+    failed: number;
+    success_rate_pct: number;
+  };
+  recent_events: Array<{
+    id: number;
+    request_id: string;
+    event_type: string;
+    name: string;
+    provider: string | null;
+    model: string | null;
+    ok: boolean;
+    error_code: string | null;
+    latency_ms: number;
+    cost_usd: number;
+    created_at: string;
+  }>;
+}
+
+export const getMetricsSummary = () => apiFetch<MetricsSummary>("/metrics/summary");
+
 export const getRestaurants = (params?: {
   query?: string;
   cuisine?: string;

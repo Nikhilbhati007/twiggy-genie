@@ -1,14 +1,17 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+import uuid
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.commerce import router as commerce_router
+from app.api.metrics import router as metrics_router
 from app.config import settings
 from app.db.session import SessionLocal, get_db, init_db
 from app.mcp.server import build_mcp_http_app, create_mcp_server
+from app.services.telemetry import request_id_var
 
 
 def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
@@ -45,6 +48,18 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(commerce_router)
     app.include_router(chat_router)
+    app.include_router(metrics_router)
+
+    @app.middleware("http")
+    async def attach_request_id(request: Request, call_next):
+        rid = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
+        token = request_id_var.set(rid)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = rid
+            return response
+        finally:
+            request_id_var.reset(token)
 
     @app.get("/health")
     def health():
