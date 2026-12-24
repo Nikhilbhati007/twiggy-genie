@@ -11,6 +11,7 @@ from datetime import datetime
 import json
 import logging
 from pathlib import Path
+import re
 import sys
 import tempfile
 import anyio
@@ -167,7 +168,17 @@ def _check_case_from_db_and_trace(
     }
 
 
-async def run_all_evals(mode: str = "mock") -> dict:
+def _parse_retry_after_seconds(msg: str, default: float = 8.0) -> float:
+    m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms", msg, re.I)
+    if m_ms:
+        return max(1.0, float(m_ms.group(1)) / 1000.0 + 1.0)
+    m_s = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", msg, re.I)
+    if m_s:
+        return min(65.0, float(m_s.group(1)) + 1.5)
+    return default
+
+
+async def run_all_evals(mode: str = "mock", delay: float = 0.0, output_path: Path | None = None) -> dict:
     intents = json.loads((EVALS_DATA / "intents.json").read_text(encoding="utf-8"))
     held_out = json.loads((EVALS_DATA / "held_out.json").read_text(encoding="utf-8"))
 
@@ -233,16 +244,26 @@ async def run_all_evals(mode: str = "mock") -> dict:
                     live_error: str | None = None
                     try:
                         for turn in case["turns"]:
-                            tr = await run_genie_turn(
-                                fastapi_app=app,
-                                session_factory=SessionLocalEval,
-                                user=user,
-                                raw_token=raw_token,
-                                session_id=sess_id,
-                                user_message=turn["text"],
-                                llm_client=llm_client,
-                            )
-                            turns_results.append(tr)
+                            for attempt in range(4):
+                                try:
+                                    tr = await run_genie_turn(
+                                        fastapi_app=app,
+                                        session_factory=SessionLocalEval,
+                                        user=user,
+                                        raw_token=raw_token,
+                                        session_id=sess_id,
+                                        user_message=turn["text"],
+                                        llm_client=llm_client,
+                                    )
+                                    turns_results.append(tr)
+                                    break
+                                except LLMProviderError as exc:
+                                    if mode == "live" and exc.status_code == 429 and attempt < 3:
+                                        wait_s = _parse_retry_after_seconds(str(exc), default=10.0 * (attempt + 1))
+                                        print(f"  [{case['id']}] 429 rate limit — waiting {wait_s:.1f}s (retry {attempt + 1}/3)", flush=True)
+                                        await anyio.sleep(wait_s)
+                                        continue
+                                    raise
                     except (LLMProviderError, RuntimeError) as exc:
                         live_error = str(exc)
 
@@ -259,6 +280,11 @@ async def run_all_evals(mode: str = "mock") -> dict:
                             outcome["passed"] = False
                             outcome["error"] = live_error
                         case_results.append({"id": case["id"], "suite": case["suite"], **outcome})
+                        if mode == "live":
+                            status_lbl = "PASS" if outcome["passed"] else "FAIL"
+                            print(f"[{len(case_results)}/{len(all_cases)}] {case['id']} {status_lbl} (tools={outcome['tool_calls']}, {outcome['latency_ms']}ms)", flush=True)
+                    if mode == "live" and delay > 0 and len(case_results) < len(all_cases):
+                        await anyio.sleep(delay)
 
                 adversarial_results = await run_adversarial_suite(app, SessionLocalEval)
         finally:
@@ -297,7 +323,8 @@ async def run_all_evals(mode: str = "mock") -> dict:
         "failed_cases": [r for r in case_results if not r["passed"]],
         "adversarial_details": adversarial_results,
     }
-    (Path(__file__).resolve().parent / "latest_report.json").write_text(
+    target_file = output_path or (Path(__file__).resolve().parent / "latest_report.json")
+    target_file.write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
     return report
@@ -306,9 +333,12 @@ async def run_all_evals(mode: str = "mock") -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Twiggy Genie Phase 6 evaluation suite.")
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
+    parser.add_argument("--delay", type=float, default=0.0, help="Seconds to pause between live eval cases.")
+    parser.add_argument("--output", type=str, default="", help="Optional output JSON path.")
     args = parser.parse_args()
 
-    report = anyio.run(run_all_evals, args.mode)
+    out_path = Path(args.output) if args.output else None
+    report = anyio.run(run_all_evals, args.mode, args.delay, out_path)
     print("\n=== Twiggy Genie Evaluation Report ===")
     print(f"Mode:                     {report['mode']}")
     print(f"Cases:                    {report['total_cases']} ({report['intents_count']} intents + {report['held_out_count']} held-out)")

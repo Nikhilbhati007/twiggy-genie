@@ -9,8 +9,8 @@ if str(REPO_ROOT) not in sys.path:
 from evals.run_evals import run_all_evals  # noqa: E402
 
 
-def test_full_eval_and_adversarial_suite():
-    report = anyio.run(run_all_evals, "mock")
+def test_full_eval_and_adversarial_suite(tmp_path):
+    report = anyio.run(run_all_evals, "mock", 0.0, tmp_path / "mock_eval_report.json")
     assert report["intents_count"] == 40
     assert report["held_out_count"] == 20
     assert report["task_success_count"] == report["total_cases"]

@@ -57,7 +57,111 @@ class AgentTurnResult:
     cost_usd: float = 0.0
 
 
+def _parse_mcp_tool_result(raw_res: Any) -> dict[str, Any]:
+    """Parse an MCP CallToolResult into a dict without crashing on plain-text tool errors."""
+    text = ""
+    content = getattr(raw_res, "content", None) or []
+    if content:
+        text = getattr(content[0], "text", "") or ""
+    is_error = bool(getattr(raw_res, "is_error", False) or getattr(raw_res, "isError", False))
+    if not text:
+        structured = getattr(raw_res, "structured_content", None)
+        if isinstance(structured, dict):
+            return structured
+        return {"ok": False, "code": "TOOL_ERROR", "reason": "Empty tool response"}
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return {"ok": False, "code": "TOOL_ERROR", "reason": text[:500]}
+    if is_error and isinstance(parsed, dict) and "ok" not in parsed:
+        parsed = {"ok": False, "code": "TOOL_ERROR", **parsed}
+    return parsed if isinstance(parsed, dict) else {"ok": not is_error, "data": parsed}
+
+
+def _compact_tool_result_for_llm(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Keep LLM-facing tool payloads compact to avoid blowing provider TPM limits while preserving full trace data."""
+    if not isinstance(result, dict) or result.get("ok") is False:
+        return result
+    if tool_name == "search_restaurants":
+        restaurants = result.get("restaurants") or []
+        compact_rests = []
+        for r in restaurants[:6]:
+            dishes = r.get("dishes") or []
+            compact_dishes = [
+                {
+                    "id": d.get("id"),
+                    "name": d.get("name"),
+                    "price": d.get("price"),
+                    "veg_type": d.get("veg_type"),
+                    "spice_level": d.get("spice_level"),
+                    "eta_minutes": d.get("eta_minutes"),
+                    "jain_friendly": d.get("jain_friendly"),
+                    "allergens": d.get("allergens") or [],
+                }
+                for d in dishes[:4]
+            ]
+            compact_rests.append(
+                {
+                    "id": r.get("id"),
+                    "name": r.get("name"),
+                    "cuisine": r.get("cuisine"),
+                    "rating": r.get("rating"),
+                    "eta_minutes": r.get("eta_minutes"),
+                    "price_band": r.get("price_band"),
+                    "dishes": compact_dishes,
+                    **({"more_dishes_count": len(dishes) - 4} if len(dishes) > 4 else {}),
+                }
+            )
+        return {
+            "city": result.get("city"),
+            "count": result.get("count", len(restaurants)),
+            "restaurants": compact_rests,
+            **({"showing": f"top {len(compact_rests)} of {len(restaurants)}"} if len(restaurants) > 6 else {}),
+        }
+    if tool_name == "get_menu":
+        dishes = result.get("dishes") or []
+        allowed = [d for d in dishes if d.get("allowed")]
+        blocked = [d for d in dishes if not d.get("allowed")]
+        compact_dishes = [
+            {
+                "id": d.get("id"),
+                "name": d.get("name"),
+                "price": d.get("price"),
+                "veg_type": d.get("veg_type"),
+                "spice_level": d.get("spice_level"),
+                "eta_minutes": d.get("eta_minutes"),
+                "jain_friendly": d.get("jain_friendly"),
+                "allergens": d.get("allergens") or [],
+                "allowed": True,
+            }
+            for d in allowed[:12]
+        ] + [
+            {
+                "id": d.get("id"),
+                "name": d.get("name"),
+                "price": d.get("price"),
+                "allowed": False,
+                "blocked_reason": d.get("blocked_reason"),
+            }
+            for d in blocked[:4]
+        ]
+        return {
+            "ok": True,
+            "id": result.get("id"),
+            "name": result.get("name"),
+            "cuisine": result.get("cuisine"),
+            "rating": result.get("rating"),
+            "open_now": result.get("open_now"),
+            "total_dishes": len(dishes),
+            "allowed_count": len(allowed),
+            "dishes": compact_dishes,
+        }
+    return result
+
+
 def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
+    if result.get("code") == "TOOL_ERROR":
+        return f"Tool error: {result.get('reason', 'Invalid tool arguments')}"
     if tool_name == "search_restaurants":
         cnt = result.get("count", 0)
         return f"Found {cnt} open matching restaurant(s) in {result.get('city', '')}"
@@ -230,7 +334,7 @@ async def run_genie_turn(
                         {"confirmation_id": confirm_preview_id, "acknowledgements": resolved_acks},
                     )
                     tool_calls_count += 1
-                    res_data = json.loads(raw_res.content[0].text)
+                    res_data = _parse_mcp_tool_result(raw_res)
                     trace_entry = {
                         "step": tool_calls_count,
                         "tool": "place_order",
@@ -423,7 +527,7 @@ async def run_genie_turn(
                                 if tc.name == "place_order" and confirmed_this_turn and resolved_acks and not args.get("acknowledgements"):
                                     args["acknowledgements"] = resolved_acks
                                 raw_res = await mcp_session.call_tool(tc.name, args)
-                                res_data = json.loads(raw_res.content[0].text)
+                                res_data = _parse_mcp_tool_result(raw_res)
 
                             if tc.name == "search_restaurants":
                                 session.last_search_results = res_data
@@ -461,7 +565,7 @@ async def run_genie_turn(
                                     "role": "tool",
                                     "tool_call_id": tc.id,
                                     "name": tc.name,
-                                    "result": res_data,
+                                    "result": _compact_tool_result_for_llm(tc.name, res_data),
                                 }
                             )
                 except Exception as exc:

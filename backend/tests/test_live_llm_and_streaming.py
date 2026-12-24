@@ -92,6 +92,9 @@ def test_gemini3_preserves_thought_signature_across_tool_turns():
             assert model_turn["parts"][0]["thoughtSignature"] == "sig_thought_0"
             assert model_turn["parts"][1]["thoughtSignature"] == "sig_fc_1"
             assert model_turn["parts"][1]["functionCall"]["name"] == "search_restaurants"
+            assert all(c["role"] in ("user", "model") for c in captured_payloads[1]["contents"])
+            fn_turn = next(c for c in captured_payloads[1]["contents"] if "functionResponse" in c["parts"][0])
+            assert fn_turn["role"] == "user"
 
     anyio.run(_run)
 

@@ -153,7 +153,7 @@ class GeminiLLMClient(LLMClient):
                         }
                     )
                     i += 1
-                contents.append({"role": "function", "parts": func_parts})
+                contents.append({"role": "user", "parts": func_parts})
             else:
                 i += 1
 
