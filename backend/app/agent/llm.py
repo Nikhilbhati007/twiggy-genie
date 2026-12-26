@@ -349,13 +349,66 @@ class GroqLLMClient(LLMClient):
         )
 
 
-def get_llm_client(provider_override: str | None = None) -> LLMClient:
+class FailoverLLMClient(LLMClient):
+    """Wrap a primary and secondary provider, failing over cleanly on 429/503/504."""
+
+    def __init__(self, primary: LLMClient, secondary: LLMClient):
+        self.primary = primary
+        self.secondary = secondary
+        self.model = str(getattr(primary, "model", "unknown"))
+        self.provider_name = type(primary).__name__.replace("LLMClient", "").lower() or "unknown"
+        self.last_used_provider = self.provider_name
+        self.last_used_model = self.model
+        self.failover_used = False
+
+    async def generate(
+        self,
+        *,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> LLMResponse:
+        self.failover_used = False
+        try:
+            resp = await self.primary.generate(
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+            )
+            self.last_used_provider = type(self.primary).__name__.replace("LLMClient", "").lower()
+            self.last_used_model = str(getattr(self.primary, "model", "unknown"))
+            return resp
+        except LLMProviderError as exc:
+            if exc.status_code not in (429, 502, 503, 504):
+                raise
+            resp = await self.secondary.generate(
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+            )
+            self.failover_used = True
+            self.last_used_provider = type(self.secondary).__name__.replace("LLMClient", "").lower()
+            self.last_used_model = str(getattr(self.secondary, "model", "unknown"))
+            return resp
+
+
+def get_llm_client(provider_override: str | None = None, *, allow_failover: bool = True) -> LLMClient:
     provider = (provider_override or settings.llm_provider).strip().lower()
     if provider == "gemini":
-        return GeminiLLMClient(settings.gemini_api_key, settings.gemini_model)
-    if provider == "groq":
-        return GroqLLMClient(settings.groq_api_key, settings.groq_model)
-    raise LLMProviderError(
-        f"Unsupported LLM_PROVIDER '{provider}'. Expected 'gemini' or 'groq'.",
-        status_code=500,
-    )
+        primary: LLMClient = GeminiLLMClient(settings.gemini_api_key, settings.gemini_model)
+        has_secondary = bool(settings.groq_api_key)
+        secondary_factory = lambda: GroqLLMClient(settings.groq_api_key, settings.groq_model)
+    elif provider == "groq":
+        primary = GroqLLMClient(settings.groq_api_key, settings.groq_model)
+        has_secondary = bool(settings.gemini_api_key)
+        secondary_factory = lambda: GeminiLLMClient(settings.gemini_api_key, settings.gemini_model)
+    else:
+        raise LLMProviderError(
+            f"Unsupported LLM_PROVIDER '{provider}'. Expected 'gemini' or 'groq'.",
+            status_code=500,
+        )
+
+    # Disable failover when explicitly benchmarking a single provider override.
+    if allow_failover and provider_override is None and has_secondary:
+        return FailoverLLMClient(primary, secondary_factory())
+    return primary

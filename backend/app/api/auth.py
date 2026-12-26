@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import secrets
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -17,6 +17,7 @@ from app.services.auth import (
     validate_diet,
     verify_password,
 )
+from app.services.ratelimit import client_ip, rate_limiter
 
 router = APIRouter(tags=["auth"])
 
@@ -147,7 +148,8 @@ def _to_profile(user: User) -> ProfileResponse:
 
 
 @router.post("/auth/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def signup(payload: SignupRequest, db: Session = Depends(get_db)):
+def signup(payload: SignupRequest, request: Request, db: Session = Depends(get_db)):
+    rate_limiter.check(f"signup:{client_ip(request)}", limit=20, window_seconds=60)
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
@@ -172,7 +174,8 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/auth/login", response_model=AuthResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    rate_limiter.check(f"login:{client_ip(request)}", limit=20, window_seconds=60)
     email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
     if user is None or not verify_password(user.password_hash, payload.password):
@@ -326,8 +329,9 @@ def _seed_demo_history(db: Session, user: User) -> None:
 
 
 @router.post("/auth/demo", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def start_demo_session(db: Session = Depends(get_db)):
+def start_demo_session(request: Request, db: Session = Depends(get_db)):
     """Create a fresh isolated sandbox account pre-populated with simulated past orders."""
+    rate_limiter.check(f"demo:{client_ip(request)}", limit=10, window_seconds=60)
     demo_email = f"sandbox_{secrets.token_hex(6)}@demo.twiggy.local"
     user = User(
         email=demo_email,

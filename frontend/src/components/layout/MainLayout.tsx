@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { BrandMark, IconCart, IconChevronDown, IconMapPin, IconMenu, IconX } from "@/components/ui/Icons";
+import { useEffect, useState } from "react";
+import { BrandMark, IconCart, IconChevronDown, IconClock, IconMapPin, IconMenu, IconX } from "@/components/ui/Icons";
 import { MobileBottomNav, Sidebar } from "@/components/layout/Sidebar";
 import { AddressPickerModal } from "@/components/location/AddressPickerModal";
-import type { UserProfile } from "@/lib/api";
+import { getDemoDaytime, setDemoDaytime, UserProfile } from "@/lib/api";
 import type { StoredConversation } from "@/lib/storage";
 
 interface MainLayoutProps {
@@ -37,6 +37,21 @@ export function MainLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [demoDaytime, setDemoDaytimeState] = useState(false);
+  const isSandboxDemo = Boolean(user?.email.endsWith("@demo.twiggy.local"));
+
+  useEffect(() => {
+    setDemoDaytimeState(getDemoDaytime());
+  }, []);
+
+  function toggleDemoDaytime() {
+    const next = !demoDaytime;
+    setDemoDaytime(next);
+    setDemoDaytimeState(next);
+    if (typeof window !== "undefined") {
+      window.location.reload();
+    }
+  }
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-canvas">
@@ -115,7 +130,22 @@ export function MainLayout({
                   )}
                   <IconChevronDown className="h-3 w-3 shrink-0 text-ink-secondary" />
                 </button>
-                {user.is_eval && (
+                {isSandboxDemo && (
+                  <button
+                    type="button"
+                    onClick={toggleDemoDaytime}
+                    title="Demo accounts only: simulate 1:00 PM IST to test ordering after 11 PM IST"
+                    className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide transition sm:inline-flex ${
+                      demoDaytime
+                        ? "border-brand bg-brand text-white"
+                        : "border-accent/40 bg-accent-soft text-accent hover:bg-accent hover:text-white"
+                    }`}
+                  >
+                    <IconClock className="h-3 w-3" />
+                    {demoDaytime ? "Sim 1 PM IST" : "Sandbox"}
+                  </button>
+                )}
+                {!isSandboxDemo && user.is_eval && (
                   <span
                     title="Isolated sandbox account — orders are simulated"
                     className="hidden rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent sm:inline-flex"

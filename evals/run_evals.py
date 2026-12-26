@@ -178,7 +178,12 @@ def _parse_retry_after_seconds(msg: str, default: float = 8.0) -> float:
     return default
 
 
-async def run_all_evals(mode: str = "mock", delay: float = 0.0, output_path: Path | None = None) -> dict:
+async def run_all_evals(
+    mode: str = "mock",
+    delay: float = 0.0,
+    output_path: Path | None = None,
+    provider: str | None = None,
+) -> dict:
     intents = json.loads((EVALS_DATA / "intents.json").read_text(encoding="utf-8"))
     held_out = json.loads((EVALS_DATA / "held_out.json").read_text(encoding="utf-8"))
 
@@ -212,7 +217,11 @@ async def run_all_evals(mode: str = "mock", delay: float = 0.0, output_path: Pat
             seed_database(db)
 
         app = create_app(session_factory=SessionLocalEval)
-        llm_client = EvalToolPlannerLLM() if mode == "mock" else get_llm_client()
+        llm_client = (
+            EvalToolPlannerLLM()
+            if mode == "mock"
+            else get_llm_client(provider_override=provider, allow_failover=False)
+        )
 
         case_results: list[dict] = []
         set_eval_ist_override(datetime(2026, 12, 22, 19, 30, tzinfo=IST))
@@ -334,11 +343,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run Twiggy Genie Phase 6 evaluation suite.")
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--delay", type=float, default=0.0, help="Seconds to pause between live eval cases.")
+    parser.add_argument("--provider", choices=["gemini", "groq"], default=None, help="Override LLM provider for live evals (disables failover).")
     parser.add_argument("--output", type=str, default="", help="Optional output JSON path.")
     args = parser.parse_args()
 
     out_path = Path(args.output) if args.output else None
-    report = anyio.run(run_all_evals, args.mode, args.delay, out_path)
+    report = anyio.run(run_all_evals, args.mode, args.delay, out_path, args.provider)
     print("\n=== Twiggy Genie Evaluation Report ===")
     print(f"Mode:                     {report['mode']}")
     print(f"Cases:                    {report['total_cases']} ({report['intents_count']} intents + {report['held_out_count']} held-out)")

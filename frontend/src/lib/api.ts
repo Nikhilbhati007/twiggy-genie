@@ -161,6 +161,18 @@ export interface UsualRestaurant {
 }
 
 const TOKEN_KEY = "twiggy_token";
+const DEMO_DAYTIME_KEY = "twiggy_demo_daytime";
+
+export function getDemoDaytime(): boolean {
+  if (typeof window === "undefined") return false;
+  return sessionStorage.getItem(DEMO_DAYTIME_KEY) === "1";
+}
+
+export function setDemoDaytime(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  if (enabled) sessionStorage.setItem(DEMO_DAYTIME_KEY, "1");
+  else sessionStorage.removeItem(DEMO_DAYTIME_KEY);
+}
 
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -208,7 +220,7 @@ export async function signup(payload: {
 }) {
   const res = await apiFetch<{ token: string; user: UserProfile }>("/auth/signup", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, simulate_daytime: getDemoDaytime() }),
   });
   setStoredToken(res.token);
   return res;
@@ -320,27 +332,39 @@ export const getRestaurants = (params?: {
   if (params?.min_rating) search.set("min_rating", String(params.min_rating));
   if (params?.max_eta) search.set("max_eta", String(params.max_eta));
   if (params?.min_spice) search.set("min_spice", String(params.min_spice));
+  if (getDemoDaytime()) search.set("simulate_daytime", "true");
   const qs = search.toString();
   return apiFetch<SearchRestaurantsResponse>(`/restaurants${qs ? `?${qs}` : ""}`);
 };
 
 export const getRestaurantMenu = (restaurantId: string) =>
-  apiFetch<RestaurantSummary>(`/restaurants/${restaurantId}/menu`);
+  apiFetch<RestaurantSummary>(
+    `/restaurants/${restaurantId}/menu${getDemoDaytime() ? "?simulate_daytime=true" : ""}`
+  );
 
-export const getCart = () => apiFetch<CartView>("/cart");
+export const getCart = () =>
+  apiFetch<CartView>(`/cart${getDemoDaytime() ? "?simulate_daytime=true" : ""}`);
 
 export const mutateCartItem = (dish_id: string, quantity: number, mode: "add" | "set" = "set") =>
   apiFetch<CartView>("/cart/items", {
     method: "POST",
-    body: JSON.stringify({ dish_id, quantity, mode }),
+    body: JSON.stringify({ dish_id, quantity, mode, simulate_daytime: getDemoDaytime() }),
   });
 
-export const previewOrderApi = () => apiFetch<PreviewOrder>("/orders/preview", { method: "POST" });
+export const previewOrderApi = () =>
+  apiFetch<PreviewOrder>("/orders/preview", {
+    method: "POST",
+    body: JSON.stringify({ simulate_daytime: getDemoDaytime() }),
+  });
 
 export const placeOrderApi = (confirmation_id: string, acknowledgements: string[] = []) =>
   apiFetch<OrderRecord>("/orders", {
     method: "POST",
-    body: JSON.stringify({ confirmation_id, acknowledgements }),
+    body: JSON.stringify({
+      confirmation_id,
+      acknowledgements,
+      simulate_daytime: getDemoDaytime(),
+    }),
   });
 
 export const listOrders = () => apiFetch<{ orders: OrderRecord[] }>("/orders");
@@ -399,7 +423,7 @@ export async function streamChat(
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, simulate_daytime: getDemoDaytime() }),
   });
   if (!res.ok || !res.body) {
     const err = await res.json().catch(() => ({}));

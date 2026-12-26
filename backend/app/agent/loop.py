@@ -16,6 +16,7 @@ from app.agent.session import (
     extract_budget_from_text,
     extract_cuisine_from_text,
     extract_ordinal_index,
+    is_budget_clear_request,
     is_change_restaurant_request,
     is_cheaper_request,
     is_confirmation_reply,
@@ -23,6 +24,7 @@ from app.agent.session import (
     is_missing_referent,
     is_new_dish_request,
     is_spicy_request,
+    is_sticky_budget_statement,
     is_vague_no_intent,
     session_store,
 )
@@ -277,10 +279,14 @@ async def run_genie_turn(
         # Invalidate any pre-allergy preview so unsafe cart items cannot be confirmed
         session.pending_preview = None
 
-    # Reset stale search filters on a fresh standalone dish request (e.g. "I want chole bhature")
-    # while ALWAYS preserving safety rules (profile + session allergens).
-    if is_new_dish_request(user_message) and not is_cheaper_request(user_message):
+    # Reset stale browse filters on a fresh standalone dish request (e.g. "I want chole bhature")
+    # while ALWAYS preserving safety rules (profile + session allergens) and explicit sticky budgets.
+    if is_budget_clear_request(user_message):
         session.request_budget = None
+        session.sticky_budget = False
+    elif is_new_dish_request(user_message) and not is_cheaper_request(user_message):
+        if not session.sticky_budget:
+            session.request_budget = None
         session.active_min_spice = None
         session.active_jain_only = False
         session.active_cuisine = None
@@ -288,6 +294,8 @@ async def run_genie_turn(
     req_budget = extract_budget_from_text(user_message)
     if req_budget is not None:
         session.request_budget = req_budget
+        if is_sticky_budget_statement(user_message):
+            session.sticky_budget = True
     if is_spicy_request(user_message):
         session.active_min_spice = max(session.active_min_spice or 0, 4)
     if is_jain_request(user_message):
@@ -523,14 +531,18 @@ async def run_genie_turn(
                             )
                             raise
                         llm_ms = int((time.perf_counter() - llm_t0) * 1000)
+                        used_provider = getattr(client, "last_used_provider", llm_provider_name)
+                        used_model = getattr(client, "last_used_model", llm_model_name)
+                        failover_flag = "FAILOVER" if getattr(client, "failover_used", False) else None
                         telemetry_service.record_event(
                             session_factory,
                             event_type="llm_call",
                             name="generate",
-                            provider=llm_provider_name,
-                            model=llm_model_name,
+                            provider=str(used_provider),
+                            model=str(used_model),
                             user_id=user.id,
                             ok=True,
+                            error_code=failover_flag,
                             latency_ms=llm_ms,
                             input_tokens=llm_resp.usage.input_tokens,
                             output_tokens=llm_resp.usage.output_tokens,

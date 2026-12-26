@@ -51,6 +51,17 @@ erDiagram
 
 ---
 
+## Bonus Features (Working Live)
+
+1. **Hinglish Support**: Understands English & Hinglish allergies (*"Mujhe peanut se allergy hai"*), budgets (*"₹250 ke andar"*), spice (*"teekha"*), clarifications, and confirmations (*"haan ji"*, *"haan, order kar do"*).
+2. **Your Usual / Reorder (`G2`)**: Ranks past non-cancelled orders by recency & frequency and re-checks every dish against current diet, allergen, price, and open-hours rules before adding to cart.
+3. **Recruiter Sandbox Demo Mode (`POST /auth/demo`)**: One-click **"Try Live Demo (No Signup)"** button creates an isolated account pre-seeded with 2 simulated past orders plus a sandbox-only **Sim 1 PM IST** toggle for late-night demos.
+4. **Live `GENIE ACTIVITY` MCP Tool Timeline**: Streams every MCP call with status, args, expandable JSON output, and real per-tool `duration_ms`.
+5. **Observability & `/monitoring` Dashboard**: `X-Request-ID` request tracing, structured JSON telemetry (`telemetry_events`), user-isolated `GET /metrics/summary`, LLM token/cost breakdown, and automatic **Groq ↔ Gemini failover** on `429`/`503`.
+6. **Content-Based Safe Dish Recommender**: Weighted ranking (rating, cuisine affinity, budget fit, spice alignment, ETA) applied strictly *after* hard diet/allergen/open-hours filtering, surfacing `match_reason` badges on dish cards.
+
+---
+
 ## Core Safety Guarantees
 
 - **Diet enforcement**: `veg` (veg only), `jain` (veg + `jain_friendly`), `eggetarian` (veg + `egg`), `nonveg` (all).

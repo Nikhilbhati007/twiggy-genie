@@ -72,6 +72,7 @@ class GenieSession:
     history: list[dict[str, Any]] = field(default_factory=list)
     session_allergens: list[str] = field(default_factory=list)
     request_budget: int | None = None
+    sticky_budget: bool = False
     active_min_spice: int | None = None
     active_jain_only: bool = False
     active_cuisine: str | None = None
@@ -178,6 +179,14 @@ def is_refinement_followup(text: str) -> bool:
             re.I,
         )
     )
+
+
+def is_sticky_budget_statement(text: str) -> bool:
+    return bool(re.search(r"\b(keep\s+me\s+under|my\s+budget\s+is|budget\s+(?:is|limit)|strictly\s+under|don'?t\s+exceed)\b", text, re.I))
+
+
+def is_budget_clear_request(text: str) -> bool:
+    return bool(re.search(r"\b(no\s+budget|any\s+price|ignore\s+budget|remove\s+budget|clear\s+budget|budget\s+hata\s+do)\b", text, re.I))
 
 
 def is_new_dish_request(text: str) -> bool:

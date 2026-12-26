@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -11,7 +12,9 @@ from app.agent.session import session_store
 from app.api.deps import extract_bearer_token, get_current_user
 from app.db.models import User
 from app.db.session import SessionLocal, get_db
+from app.policy.rules import IST, set_eval_ist_override
 from app.services.auth import normalize_allergens
+from app.services.ratelimit import rate_limiter
 
 router = APIRouter(tags=["chat"])
 
@@ -21,6 +24,11 @@ class ChatRequest(BaseModel):
     session_id: str = Field(default="default")
     confirm_preview_id: str | None = None
     acknowledgements: list[str] = Field(default_factory=list)
+    simulate_daytime: bool = False
+
+
+def _is_sandbox_demo_user(user: User) -> bool:
+    return user.email.endswith("@demo.twiggy.local")
 
 
 class SaveSessionAllergensRequest(BaseModel):
@@ -37,8 +45,12 @@ async def chat_endpoint(
     request: Request,
     current_user: User = Depends(get_current_user),
 ):
+    rate_limiter.check(f"chat:{current_user.id}", limit=30, window_seconds=60)
     raw_token = extract_bearer_token(request.headers.get("authorization"))
     llm_override = getattr(request.app.state, "llm_client_override", None)
+    use_demo_daytime = payload.simulate_daytime and _is_sandbox_demo_user(current_user)
+    if use_demo_daytime:
+        set_eval_ist_override(datetime(2026, 12, 24, 13, 0, tzinfo=IST))
     try:
         res = await run_genie_turn(
             fastapi_app=request.app,
@@ -55,6 +67,9 @@ async def chat_endpoint(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    finally:
+        if use_demo_daytime:
+            set_eval_ist_override(None)
 
     return {
         "reply": res.reply,
@@ -80,9 +95,11 @@ async def chat_stream_endpoint(
     request: Request,
     current_user: User = Depends(get_current_user),
 ):
+    rate_limiter.check(f"chat:{current_user.id}", limit=30, window_seconds=60)
     raw_token = extract_bearer_token(request.headers.get("authorization"))
     session_factory = _get_session_factory(request)
     llm_override = getattr(request.app.state, "llm_client_override", None)
+    use_demo_daytime = payload.simulate_daytime and _is_sandbox_demo_user(current_user)
 
     async def event_stream():
         send_stream, receive_stream = anyio.create_memory_object_stream[tuple[str, dict]](64)
@@ -93,6 +110,8 @@ async def chat_stream_endpoint(
             await send_stream.send((event_name, data))
 
         async def _worker() -> None:
+            if use_demo_daytime:
+                set_eval_ist_override(datetime(2026, 12, 24, 13, 0, tzinfo=IST))
             try:
                 res = await run_genie_turn(
                     fastapi_app=request.app,
@@ -132,6 +151,8 @@ async def chat_stream_endpoint(
             except (LLMProviderError, RuntimeError) as exc:
                 await send_stream.send(("error", {"error": str(exc)}))
             finally:
+                if use_demo_daytime:
+                    set_eval_ist_override(None)
                 await send_stream.aclose()
 
         async with anyio.create_task_group() as tg:
