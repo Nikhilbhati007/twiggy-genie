@@ -9,6 +9,21 @@ The AI can suggest anything, while deterministic Python and database rules enfor
 - **MCP Endpoint (Streamable HTTP)**: `https://twiggy-genie-backend-udxk.onrender.com/mcp`
 - **Database**: Neon Postgres (`aws-us-east-1`, 120 restaurants & 3,000 dishes)
 
+> **Cold-start note**: The backend runs on Render's free tier, which sleeps after ~15 minutes of inactivity. The first request after idle takes ~30–50s to wake — warm up `/health` before testing if needed.
+
+### Zero-Dependency Live Smoke Check
+
+```bash
+python backend/scripts/check_live.py
+```
+
+Verifies `/api/eval/token` isolation (distinct tokens per call), all 8 MCP tools via JSON-RPC `tools/list`, fake-token rejection (`401`), and refusal of a fabricated `confirmation_id`.
+
+### Screenshots & Demo Video
+
+- *Add screenshots of the web dashboard, `GENIE ACTIVITY` trace, `/monitoring`, and MCP Inspector connected to `/mcp` here.*
+- *Add your 60–90s demo video link here.*
+
 ```mermaid
 flowchart LR
     U["Browser (Next.js)"] -->|"/chat/stream (SSE) + REST"| API["FastAPI Backend"]
