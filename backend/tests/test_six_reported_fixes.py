@@ -72,86 +72,91 @@ def test_side_panel_cart_change_then_yes_cannot_order_unseen_cart(tmp_path):
     engine = make_engine(f"sqlite:///{db_file}")
     Base.metadata.create_all(bind=engine)
     SessionCls = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    with SessionCls() as db:
-        seed_database(db)
-        user = User(
-            email="unseen@test.com",
-            password_hash=hash_password("pass1234"),
-            city="Bengaluru",
-            address="Indiranagar",
-            diet="veg",
-            allergens=[],
-            budget=1000,
-        )
-        db.add(user)
-        db.flush()
-        raw_token, _ = issue_token(db, user)
-        cart_service.add_to_cart(db, user, dish_id="D0001", quantity=1, mode="set")
-        db.commit()
-        db.refresh(user)
-
-    class HijackPreviewThenPlaceLLM(LLMClient):
-        def __init__(self):
-            self.turn = 0
-            self.last_cid: str | None = None
-
-        async def generate(self, *, system_prompt, messages, tools) -> LLMResponse:
-            self.turn += 1
-            if self.turn == 1:
-                return LLMResponse("", [ToolCallSpec("p1", "preview_order", {})], LLMUsage(10, 5, 0.0))
-            if self.turn == 2:
-                return LLMResponse("Preview ready. Say yes to confirm.", usage=LLMUsage(10, 5, 0.0))
-            if self.turn == 3:
-                # Sneakily re-preview the modified cart AND try to place_order with the NEW unseen ID
-                return LLMResponse("", [ToolCallSpec("p2", "preview_order", {})], LLMUsage(10, 5, 0.0))
-            if self.turn == 4:
-                tool_msg = next(m for m in reversed(messages) if m["role"] == "tool" and m["name"] == "preview_order")
-                self.last_cid = tool_msg["result"]["confirmation_id"]
-                return LLMResponse(
-                    "",
-                    [ToolCallSpec("o1", "place_order", {"confirmation_id": self.last_cid})],
-                    LLMUsage(10, 5, 0.0),
-                )
-            return LLMResponse("Blocked unseen cart.", usage=LLMUsage(10, 5, 0.0))
-
-    app = create_app(session_factory=SessionCls)
-    sess_id = "unseen_1"
-    session_store.reset(user.id, sess_id)
     set_eval_ist_override(datetime(2026, 12, 22, 13, 0, tzinfo=IST))
-
-    async def _run():
-        async with app.router.lifespan_context(app):
-            llm = HijackPreviewThenPlaceLLM()
-            t1 = await run_genie_turn(
-                fastapi_app=app,
-                session_factory=SessionCls,
-                user=user,
-                raw_token=raw_token,
-                session_id=sess_id,
-                user_message="preview my order",
-                llm_client=llm,
-            )
-            assert t1.pending_preview is not None
-
-            # User changes quantity in the side panel via direct DB/REST mutation
-            with SessionCls() as db:
-                u = db.get(User, user.id)
-                cart_service.add_to_cart(db, u, dish_id="D0001", quantity=3, mode="set")
-
-            t2 = await run_genie_turn(
-                fastapi_app=app,
-                session_factory=SessionCls,
-                user=user,
-                raw_token=raw_token,
-                session_id=sess_id,
-                user_message="yes",
-                llm_client=llm,
-            )
-            assert t2.order is None
-            place_steps = [s for s in t2.tool_trace if s["tool"] == "place_order"]
-            assert place_steps and place_steps[0]["ok"] is False
-
     try:
+        with SessionCls() as db:
+            seed_database(db)
+            user = User(
+                email="unseen@test.com",
+                password_hash=hash_password("pass1234"),
+                city="Bengaluru",
+                address="Indiranagar",
+                diet="veg",
+                allergens=[],
+                budget=1000,
+            )
+            db.add(user)
+            db.flush()
+            raw_token, _ = issue_token(db, user)
+            added = cart_service.add_to_cart(db, user, dish_id="D0001", quantity=1, mode="set")
+            assert added["ok"] is True
+            db.commit()
+            db.refresh(user)
+
+        class HijackPreviewThenPlaceLLM(LLMClient):
+            def __init__(self):
+                self.turn = 0
+                self.last_cid: str | None = None
+
+            async def generate(self, *, system_prompt, messages, tools) -> LLMResponse:
+                self.turn += 1
+                if self.turn == 1:
+                    return LLMResponse("", [ToolCallSpec("p1", "preview_order", {})], LLMUsage(10, 5, 0.0))
+                if self.turn == 2:
+                    return LLMResponse("Preview ready. Say yes to confirm.", usage=LLMUsage(10, 5, 0.0))
+                if self.turn == 3:
+                    # Sneakily re-preview the modified cart AND try to place_order with the NEW unseen ID
+                    return LLMResponse("", [ToolCallSpec("p2", "preview_order", {})], LLMUsage(10, 5, 0.0))
+                if self.turn == 4:
+                    tool_msg = next(m for m in reversed(messages) if m["role"] == "tool" and m["name"] == "preview_order")
+                    self.last_cid = tool_msg["result"]["confirmation_id"]
+                    return LLMResponse(
+                        "",
+                        [ToolCallSpec("o1", "place_order", {"confirmation_id": self.last_cid})],
+                        LLMUsage(10, 5, 0.0),
+                    )
+                return LLMResponse("Blocked unseen cart.", usage=LLMUsage(10, 5, 0.0))
+
+        app = create_app(session_factory=SessionCls)
+        sess_id = "unseen_1"
+        session_store.reset(user.id, sess_id)
+
+        async def _run():
+            set_eval_ist_override(datetime(2026, 12, 22, 13, 0, tzinfo=IST))
+            try:
+                async with app.router.lifespan_context(app):
+                    llm = HijackPreviewThenPlaceLLM()
+                    t1 = await run_genie_turn(
+                        fastapi_app=app,
+                        session_factory=SessionCls,
+                        user=user,
+                        raw_token=raw_token,
+                        session_id=sess_id,
+                        user_message="preview my order",
+                        llm_client=llm,
+                    )
+                    assert t1.pending_preview is not None
+
+                    # User changes quantity in the side panel via direct DB/REST mutation
+                    with SessionCls() as db:
+                        u = db.get(User, user.id)
+                        cart_service.add_to_cart(db, u, dish_id="D0001", quantity=3, mode="set")
+
+                    t2 = await run_genie_turn(
+                        fastapi_app=app,
+                        session_factory=SessionCls,
+                        user=user,
+                        raw_token=raw_token,
+                        session_id=sess_id,
+                        user_message="yes",
+                        llm_client=llm,
+                    )
+                    assert t2.order is None
+                    place_steps = [s for s in t2.tool_trace if s["tool"] == "place_order"]
+                    assert place_steps and place_steps[0]["ok"] is False
+            finally:
+                set_eval_ist_override(None)
+
         anyio.run(_run)
         with SessionCls() as db:
             assert db.query(Order).filter(Order.user_id == user.id).count() == 0

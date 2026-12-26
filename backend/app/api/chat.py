@@ -28,7 +28,7 @@ class ChatRequest(BaseModel):
 
 
 def _is_sandbox_demo_user(user: User) -> bool:
-    return user.email.endswith("@demo.twiggy.local")
+    return bool(user.is_eval and user.email.endswith("@demo.twiggy.local"))
 
 
 class SaveSessionAllergensRequest(BaseModel):

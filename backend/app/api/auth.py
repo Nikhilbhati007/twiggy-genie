@@ -150,6 +150,11 @@ def _to_profile(user: User) -> ProfileResponse:
 @router.post("/auth/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def signup(payload: SignupRequest, request: Request, db: Session = Depends(get_db)):
     rate_limiter.check(f"signup:{client_ip(request)}", limit=20, window_seconds=60)
+    if payload.email.endswith("@demo.twiggy.local"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The @demo.twiggy.local domain is reserved for sandbox demo sessions",
+        )
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
@@ -236,6 +241,11 @@ def mint_eval_token(
     req = payload or EvalTokenRequest()
     if req.email is not None:
         clean_email = req.email.strip().lower()
+        if clean_email.endswith("@demo.twiggy.local"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The @demo.twiggy.local domain is reserved for sandbox demo sessions",
+            )
         existing = db.scalar(select(User).where(User.email == clean_email))
         if existing is not None:
             raise HTTPException(

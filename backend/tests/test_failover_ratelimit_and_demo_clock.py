@@ -94,5 +94,17 @@ def test_simulate_daytime_only_honored_for_sandbox_demo_accounts(tmp_path):
                 assert ev.status_code == 200
                 assert not ev.json()["user"]["email"].endswith("@demo.twiggy.local")
 
+                # Reserved @demo.twiggy.local domain must be rejected on both signup and eval token
+                bad_signup = await client.post(
+                    "/auth/signup",
+                    json={"email": "spoof@demo.twiggy.local", "password": "password123", "city": "Bengaluru"},
+                )
+                assert bad_signup.status_code == 403
+                bad_eval = await client.post(
+                    "/api/eval/token",
+                    json={"email": "spoof@demo.twiggy.local", "city": "Bengaluru", "diet": "veg"},
+                )
+                assert bad_eval.status_code == 403
+
     anyio.run(_run)
     engine.dispose()

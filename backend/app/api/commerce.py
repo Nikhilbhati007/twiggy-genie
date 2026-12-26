@@ -34,7 +34,7 @@ class PlaceOrderRequest(BaseModel):
 
 
 def _demo_ist(user: User, simulate_daytime: bool) -> datetime | None:
-    if simulate_daytime and user.email.endswith("@demo.twiggy.local"):
+    if simulate_daytime and user.is_eval and user.email.endswith("@demo.twiggy.local"):
         return datetime(2026, 12, 24, 13, 0, tzinfo=IST)
     return None
 
@@ -59,11 +59,7 @@ def list_restaurants(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    demo_now = (
-        datetime(2026, 12, 24, 13, 0, tzinfo=IST)
-        if simulate_daytime and current_user.email.endswith("@demo.twiggy.local")
-        else None
-    )
+    demo_now = _demo_ist(current_user, simulate_daytime)
     return discovery_service.search_restaurants(
         db,
         current_user,
