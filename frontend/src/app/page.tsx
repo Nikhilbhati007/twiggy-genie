@@ -17,6 +17,7 @@ import {
   getUsuals,
   mutateCartItem,
   OrderRecord,
+  placeOrderApi,
   PreviewOrder,
   previewOrderApi,
   resetChatSession,
@@ -244,45 +245,36 @@ export default function DashboardChatPage() {
 
     setSending(true);
     setError(null);
-    const collectedTrace: ToolTraceStep[] = [];
+    const cid = pendingPreview.confirmation_id;
     try {
-      await streamChat(
+      const placed = await placeOrderApi(cid, selectedAcks);
+      setLatestOrder(placed);
+      setPendingPreview(null);
+      setAcksChecked({});
+      const nextMsgs: StoredChatMessage[] = [
+        ...messages,
         {
-          message: "yes",
-          session_id: sessionId,
-          confirm_preview_id: pendingPreview.confirmation_id,
-          acknowledgements: selectedAcks,
+          id: `a_${Date.now()}`,
+          role: "assistant",
+          content: `Order ${placed.order_id} placed! Status: ${placed.status}, ETA: ${placed.eta_minutes} min.`,
+          trace: [
+            {
+              step: 1,
+              tool: "place_order",
+              args: { confirmation_id: cid, acknowledgements: selectedAcks },
+              ok: true,
+              summary: `Order ${placed.order_id} placed (${placed.status})`,
+              result: placed as unknown as Record<string, unknown>,
+            },
+          ],
         },
-        {
-          onTrace: (step) => {
-            collectedTrace.push(step);
-            setLiveTrace([...collectedTrace]);
-          },
-          onCart: (c) => setCart(c),
-          onOrder: (o) => {
-            setLatestOrder(o);
-            setPendingPreview(null);
-            refreshState();
-          },
-          onMessage: ({ reply }) => {
-            const nextMsgs: StoredChatMessage[] = [
-              ...messages,
-              {
-                id: `a_${Date.now()}`,
-                role: "assistant",
-                content: reply,
-                trace: collectedTrace,
-              },
-            ];
-            setMessages(nextMsgs);
-            persistMessages(nextMsgs, sessionId);
-          },
-        }
-      );
+      ];
+      setMessages(nextMsgs);
+      persistMessages(nextMsgs, sessionId);
+      await refreshState();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Order confirmation failed");
     } finally {
-      setLiveTrace([]);
       setSending(false);
       await syncCartFromBackend();
     }

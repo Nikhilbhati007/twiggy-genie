@@ -96,10 +96,14 @@ def test_concurrent_place_order_allows_exactly_one_order(env):
         cancel_barrier = Barrier(2)
 
         def _cancel_worker():
-            with SessionCls() as db_local:
-                u = db_local.get(User, user_id)
-                cancel_barrier.wait(timeout=5)
-                return order_service.cancel_order(db_local, u, order_id)
+            set_eval_ist_override(datetime(2026, 12, 22, 13, 0, tzinfo=IST))
+            try:
+                with SessionCls() as db_local:
+                    u = db_local.get(User, user_id)
+                    cancel_barrier.wait(timeout=5)
+                    return order_service.cancel_order(db_local, u, order_id)
+            finally:
+                set_eval_ist_override(None)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             c1 = pool.submit(_cancel_worker)

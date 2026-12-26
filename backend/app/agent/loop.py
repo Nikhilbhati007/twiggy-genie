@@ -642,15 +642,27 @@ async def run_genie_turn(
                                         }
 
                             # Code-enforced confirmation gate: block place_order without prior-turn user confirmation
-                            if tc.name == "place_order" and blocked_by_session is None and not confirmed_this_turn:
-                                blocked_by_session = {
-                                    "ok": False,
-                                    "code": "USER_CONFIRMATION_REQUIRED",
-                                    "reason": (
-                                        "place_order is blocked until the user explicitly confirms in a subsequent turn "
-                                        "after seeing preview_order."
-                                    ),
-                                }
+                            # AND only allow the exact confirmation_id previously shown to the user.
+                            if tc.name == "place_order" and blocked_by_session is None:
+                                expected_cid = prior_preview.get("confirmation_id") if prior_preview else None
+                                if not confirmed_this_turn or not expected_cid:
+                                    blocked_by_session = {
+                                        "ok": False,
+                                        "code": "USER_CONFIRMATION_REQUIRED",
+                                        "reason": (
+                                            "place_order is blocked until the user explicitly confirms in a subsequent turn "
+                                            "after seeing preview_order."
+                                        ),
+                                    }
+                                elif args.get("confirmation_id") != expected_cid:
+                                    blocked_by_session = {
+                                        "ok": False,
+                                        "code": "CONFIRMATION_MISMATCH",
+                                        "reason": (
+                                            "place_order may only use the exact confirmation_id previously shown to the user. "
+                                            "Show the updated preview_order first and ask for confirmation."
+                                        ),
+                                    }
 
                             tool_t0 = time.perf_counter()
                             if blocked_by_session is not None:
@@ -711,6 +723,7 @@ async def run_genie_turn(
                             elif tc.name == "preview_order" and res_data.get("ok"):
                                 res_data["first_confirmed"] = False
                                 session.pending_preview = res_data
+                                confirmed_this_turn = False
                                 await emit("preview", res_data)
                             elif tc.name == "place_order" and res_data.get("ok"):
                                 placed_order = res_data

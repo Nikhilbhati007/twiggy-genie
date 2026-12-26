@@ -3,16 +3,29 @@ import re
 from threading import Lock
 from typing import Any
 
-ALLERGEN_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(peanuts?|moongfali)\b|\bpeanuts?[\s-]*(?:allergy|free)\b", re.I), ["peanut"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(dairy|milk|doodh|paneer|cheese|butter)\b|\bdairy[\s-]*(?:allergy|free)\b", re.I), ["dairy"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(gluten|wheat|maida|atta)\b|\b(?:gluten|wheat)[\s-]*(?:allergy|free)\b", re.I), ["gluten"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(shellfish|prawns?|shrimp|crab|jhinga)\b|\bshellfish[\s-]*(?:allergy|free)\b", re.I), ["shellfish"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(soy|soya)\b|\bsoy[\s-]*(?:allergy|free)\b", re.I), ["soy"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(tree[\s_-]?nuts?|cashews?|almonds?|kaju|badam)\b|\btree[\s_-]?nut[\s-]*(?:allergy|free)\b", re.I), ["tree_nut"]),
-    (re.compile(r"(?<!tree[\s_-])(?<!tree)\bnuts?\b.*\b(allergy|free)\b|\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(?<!tree[\s_-])nuts?\b", re.I), ["peanut", "tree_nut"]),
-    (re.compile(r"\b(no|without|avoid|allergic to|bina|mat)\s+(?:any\s+)?(eggs?|anda|ande)\b|\begg[\s-]*(?:allergy|free)\b", re.I), ["egg"]),
+_ALLERGEN_SYNONYMS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(r"\b(?:peanuts?|moongfali|mungfali)\b", re.I), ["peanut"]),
+    (re.compile(r"\b(?:tree[\s_-]?nuts?|cashews?|almonds?|walnuts?|pistachios?|kaju|badam)\b", re.I), ["tree_nut"]),
+    (re.compile(r"(?<!tree[\s_-])(?<!tree)\bnuts?\b", re.I), ["peanut", "tree_nut"]),
+    (re.compile(r"\b(?:dairy|milk|doodh|paneer|cheese|butter|lactose)\b", re.I), ["dairy"]),
+    (re.compile(r"\b(?:gluten|wheat|maida|atta)\b", re.I), ["gluten"]),
+    (re.compile(r"\b(?:shellfish|prawns?|shrimp|crab|lobster|jhinga)\b", re.I), ["shellfish"]),
+    (re.compile(r"\b(?:soy|soya|soybeans?)\b", re.I), ["soy"]),
+    (re.compile(r"\b(?:eggs?|anda|ande)\b", re.I), ["egg"]),
 ]
+
+_ALLERGEN_CUE_PREFIX = re.compile(
+    r"\b(?:allergic\s+to|allergy\s+to|intolerant\s+to|no(?!\s+(?:problem|worries|issue|thanks|need)\b)|without|avoid|exclude|bina|mat)\b",
+    re.I,
+)
+_ALLERGEN_CUE_SUFFIX = re.compile(
+    r"\b(?:se\s+allergy|se\s+problem|se\s+parhez|nahi\s+kha(?:\s+sakt[aei]|na)?|mat\s+da+l(?:na|o)?|mana\s+hai|allergy|free)\b",
+    re.I,
+)
+_CLAUSE_SPLIT = re.compile(
+    r"[.!?;]+|\b(?:but|except|however|want|order|show|find|suggest|please|under|below|give|get|add)\b",
+    re.I,
+)
 
 BUDGET_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(?:under|below|within|max(?:imum)?|less than|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})", re.I),
@@ -23,7 +36,7 @@ BUDGET_PATTERNS: list[re.Pattern[str]] = [
 ETA_PATTERN = re.compile(r"(?:within|under|in)\s*(\d{1,3})\s*(?:min|mins|minutes)", re.I)
 
 CONFIRM_FULL_PATTERN = re.compile(
-    r"^\s*(?:yes(?:\s+(?:please|confirm|go ahead|place(?:\s+the)?\s+order))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok\s+place|proceed|(?:haan(?:ji)?|ha|bilkul)(?:\s*,?\s*(?:order\s+)?kar\s+do)?|chalo\s+kar\s+do|(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
+    r"^\s*(?:yes(?:\s*,?\s*(?:please|confirm|go\s+ahead|place\s+it|place(?:\s+the)?\s+order|proceed))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok(?:ay)?(?:\s*,?\s*(?:place(?:\s+it)?|go\s+ahead|proceed))?|proceed|(?:haan(?:\s*ji)?|han(?:\s*ji)?|ha|bilkul)(?:\s*,?\s*(?:order\s+)?kar\s+do)?|chalo\s+kar\s+do|(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
     re.I,
 )
 CONFIRM_DISQUALIFIER_PATTERN = re.compile(
@@ -94,12 +107,30 @@ session_store = SessionStore()
 
 
 def extract_allergens_from_text(text: str) -> list[str]:
+    """Extract every canonical allergen mentioned in an allergy/avoidance clause (English & Hinglish)."""
     found: list[str] = []
-    for pattern, canonicals in ALLERGEN_PATTERNS:
-        if pattern.search(text):
-            for canonical in canonicals:
-                if canonical not in found:
-                    found.append(canonical)
+    for raw_clause in _CLAUSE_SPLIT.split(text):
+        clause = raw_clause.strip()
+        if not clause:
+            continue
+        # Only scan clauses containing an allergy/avoidance cue (prefix or Hindi/English suffix).
+        scan_target: str | None = None
+        prefix_match = _ALLERGEN_CUE_PREFIX.search(clause)
+        suffix_match = _ALLERGEN_CUE_SUFFIX.search(clause)
+        if suffix_match:
+            scan_target = clause[: suffix_match.start()]
+            # If the clause also has a prefix cue before the suffix, capture both spans.
+            if prefix_match and prefix_match.end() < len(clause):
+                scan_target = clause
+        elif prefix_match:
+            scan_target = clause[prefix_match.end() :]
+        if not scan_target:
+            continue
+        for pattern, canonicals in _ALLERGEN_SYNONYMS:
+            if pattern.search(scan_target):
+                for canonical in canonicals:
+                    if canonical not in found:
+                        found.append(canonical)
     return found
 
 
