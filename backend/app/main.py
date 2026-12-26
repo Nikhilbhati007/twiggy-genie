@@ -61,6 +61,16 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         finally:
             request_id_var.reset(token)
 
+    @app.get("/")
+    def root():
+        return {
+            "service": "Twiggy Genie API",
+            "status": "ok",
+            "health": "/health",
+            "docs": "/docs",
+            "mcp": "/mcp",
+        }
+
     @app.get("/health")
     def health():
         return {"status": "ok"}

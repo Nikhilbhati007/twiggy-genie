@@ -3,6 +3,12 @@
 **Order food in plain language (English or Hinglish) via Genie or any MCP client.**  
 The AI can suggest anything, while deterministic Python and database rules enforce what may be added or ordered.
 
+### Live Deployment
+- **Web App (Vercel)**: https://twiggy-genie-psi-ten.vercel.app
+- **API & Docs (Render)**: https://twiggy-genie-backend-udxk.onrender.com (`/docs`, `/health`)
+- **MCP Endpoint (Streamable HTTP)**: `https://twiggy-genie-backend-udxk.onrender.com/mcp`
+- **Database**: Neon Postgres (`aws-us-east-1`, 120 restaurants & 3,000 dishes)
+
 ```mermaid
 flowchart LR
     U["Browser (Next.js)"] -->|"/chat/stream (SSE) + REST"| API["FastAPI Backend"]
@@ -45,7 +51,7 @@ erDiagram
 | Hinglish support bonus | **Implemented & verified (offline)** | English/Hinglish allergen, budget, spice, clarification, and confirmation patterns |
 | Offline eval harness (`--mode mock`) | **Completed (baseline only)** | `60/60` deterministic planner baseline over real `/mcp` + DB (`0` violations, `17/17` adversarial checks) — **not a real LLM score** |
 | **Live LLM eval (`--mode live`)** | **Pending (requires API key)** | Run `evals/run_evals.py --mode live` with your `GEMINI_API_KEY` or `GROQ_API_KEY` |
-| **Cloud hosting (Neon, Render/Railway, Vercel)** | **Pending (requires accounts)** | Deployment manifests ready (`render.yaml`, `backend/Dockerfile`, `backend/Procfile`) |
+| **Cloud hosting (Neon, Render, Vercel)** | **Deployed & live** | Neon Postgres (`aws-us-east-1`), Render FastAPI + `/mcp`, Vercel Next.js frontend |
 | **Screenshots & demo video** | **Pending** | Capture after live LLM key + hosted deployment are connected |
 | Voice & group ordering | **Deferred** | Intentionally deferred until live eval & deployment are complete |
 
