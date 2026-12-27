@@ -65,14 +65,10 @@ Open `http://localhost:3000`.
 
 ## Test Logins
 
-Do **not** commit real personal passwords. Fill in dedicated reviewer/test accounts below if needed:
+No shared passwords are committed to this public repository. Reviewers can test instantly in either way:
 
-| Role | Email | Password | Notes |
-| :--- | :--- | :--- | :--- |
-| Reviewer Account 1 | `[FILL IN: test email]` | `[FILL IN: test password]` | `[FILL IN: city / diet / allergens]` |
-| Reviewer Account 2 | `[FILL IN: test email]` | `[FILL IN: test password]` | `[FILL IN: optional second user for isolation test]` |
-
-**No-signup option:** Click **Try Live Demo (No Signup)** on `/auth`. It calls `POST /auth/demo` and creates an isolated `@demo.twiggy.local` sandbox account (`is_eval=true`) with simulated past orders. That domain is blocked from `/auth/signup` and `/api/eval/token` (`403`).
+- **Web App (no signup):** Go to https://twiggy-genie-psi-ten.vercel.app/auth and click **Try Live Demo (No Signup)**. This calls `POST /auth/demo` and creates a fresh isolated `@demo.twiggy.local` sandbox account (`is_eval=true`) with simulated past orders and an optional **Sim 1 PM IST** toggle. That domain is blocked from `/auth/signup` and `/api/eval/token` (`403`).
+- **MCP / API reviewers:** Mint a fresh isolated user token via `POST /api/eval/token` (see below).
 
 ---
 
@@ -127,7 +123,7 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Usual order reorder (`G2`) | **working** | `test_phase5_genie_and_usuals.py` |
 | Order tracking (`G3`) | **partial** | Backend computes status from `placed_at` with `track_order` / `cancel_order` (`test_phase2_policy_and_commerce.py`); `/orders` polls every 5s via `setInterval` instead of pushing updates into chat over SSE/WebSocket |
 | MCP server (`/mcp`, 8 typed tools, Pydantic output schemas, auth) | **working** | `test_phase3_mcp.py`, `test_mcp_security_and_concurrency.py`, `backend/scripts/check_live.py` |
-| External MCP GUI clients (MCP Inspector / Claude Desktop) | **untested** | Setup guide in `docs/MCP_INTEGRATION.md`; no manual run screenshots yet |
+| External MCP GUI clients (MCP Inspector / Claude Desktop) | **partial (manual only)** | **MCP Inspector** connected over Streamable HTTP (`MCP 2025-11-25`) to live Render `/mcp` and executed `search_restaurants` (`max_price=300`, `min_rating=4`, returning 8 open veg/peanut-free Bengaluru restaurants); **Claude Desktop** GUI untested |
 | Genie agent loop, `/chat/stream` SSE, Gemini 3 `thoughtSignature`, error handling | **working** | `test_live_llm_and_streaming.py`, `test_multi_turn_constraints.py`, `test_six_reported_fixes.py` |
 | Hinglish parsing (allergens, budgets, spice, clarifications, confirmations) | **working** | `test_phase7_hinglish.py`, `test_six_reported_fixes.py` |
 | Recommendation diagnostics & content-based safe dish recommender | **working** | `test_recommendation_flow.py`, `test_recommender.py` |
