@@ -1,108 +1,161 @@
 # Twiggy Genie — Architecture
 
-## 1. System Overview
+## 1. System Diagram
 
 ```mermaid
 flowchart LR
-    B["Browser (Next.js UI)"] -->|"/chat/stream (SSE) + REST"| API["FastAPI Service"]
-    EXT["External MCP Clients (Inspector / Claude)"] -->|"Streamable HTTP /mcp"| MCP["MCPServer (8 Typed Tools)"]
+    UI["Browser (Next.js App Router)"] -->|"/chat/stream (SSE) + REST"| API
+    EXT["External MCP Clients (Inspector / Claude)"] -->|"Streamable HTTP /mcp"| MCP
 
-    subgraph API["Single FastAPI Service (backend/)"]
-        REST["REST Routers (/auth, /profile, /restaurants, /cart, /orders, /chat)"]
-        AGENT["Genie Agent Loop (Gemini / Groq)"]
-        MCP
-        SVC["Commerce Services (auth, discovery, eta, cart, orders, usuals)"]
-        POL["Deterministic Policy Module (diet, allergens, IST hours, budget, >₹2000)"]
+    subgraph API["Single FastAPI Service (backend/app/main.py)"]
+        REST["REST Routers: auth, commerce, chat, groups, metrics"]
+        AGENT["Genie Agent Loop (backend/app/agent/)"]
+        MCP["MCPServer: 8 typed tools (backend/app/mcp/)"]
+        SVC["Services: auth, discovery, eta, cart, orders, usuals, recommender, telemetry, ratelimit"]
+        POL["Deterministic Policy (backend/app/policy/rules.py)"]
+        LLM["LLM Clients: Gemini / Groq / FailoverLLMClient"]
     end
 
-    AGENT -->|"User Bearer Token -> /mcp"| MCP
+    AGENT -->|"User Bearer Token via ASGITransport -> /mcp"| MCP
+    AGENT --> LLM
     REST --> SVC
     MCP --> SVC
     SVC --> POL
-    SVC --> DB[("Postgres (Neon) / SQLite")]
+    SVC --> DB[("Neon Postgres / SQLite")]
 ```
 
-A single FastAPI service hosts:
-1. **REST API** (`/auth/*`, `/profile`, `/restaurants/*`, `/cart/*`, `/orders/*`, `/chat*`)
-2. **Streamable HTTP MCP Server** (`/mcp`) built with Official Python SDK v2 (`mcp>=2,<3`) with Pydantic `output_schema` definitions on all 8 tools
-3. **Genie Concierge Agent** (`backend/app/agent/`), which connects to `/mcp` using the logged-in user's bearer token—meaning Genie shares the exact same typed tool surface and security boundaries as outside MCP clients.
+A single FastAPI service hosts the REST API, the Streamable HTTP MCP v2 server (`/mcp`), and the Genie agent. Genie calls `/mcp` internally using the user's own bearer token over `httpx2.ASGITransport`, so Genie and outside MCP clients go through the exact same typed tools and security checks.
 
 ---
 
-## 2. Confirmation & Order Placement Flow
+## 2. Order Confirmation Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as User (Browser)
+    participant U as User
     participant G as Genie Agent (/chat/stream)
     participant M as MCP Server (/mcp)
     participant DB as Postgres / SQLite
 
     U->>G: "Order spicy veg dosa under ₹400"
     G->>M: search_restaurants(min_spice=4, max_price=400)
-    M->>DB: Query open restaurants + filter safe dishes
-    M-->>G: Safe dishes (no description)
-    G->>M: add_to_cart(dish_id, qty=1)
+    M->>DB: Query open city restaurants + safe dishes (description omitted)
+    M-->>G: Ranked safe dishes + diagnostics/alternatives
+    G->>M: add_to_cart(dish_id, quantity=1)
     M->>DB: Policy check + upsert cart (version++)
     G->>M: preview_order()
-    M->>DB: Store Preview(id, user_id, cart_hash, needs_ack, expires_at=+5m)
-    M-->>G: confirmation_id + warnings
-    G-->>U: Stream trace, live cart, preview card (blocks same-turn place_order)
+    M->>DB: Create Preview(id, user_id, cart_hash, total, address, needs_ack, expires_at=+5m)
+    M-->>G: confirmation_id + required_acknowledgements + warnings
+    G-->>U: Stream trace, cart, preview card (same-turn place_order blocked)
 
-    U->>G: "yes" (subsequent turn; 2nd "yes" required if >₹2,000 / over budget)
+    U->>G: Explicit "yes" on next turn (2nd "yes" if needs_ack is non-empty)
     G->>M: place_order(confirmation_id, acknowledgements)
-    M->>DB: Verify owner, expiry, cart_hash, policy & atomic UPDATE previews SET used_at=now WHERE used_at IS NULL
+    M->>DB: Verify owner, TTL, cart_hash, open hours, policy & required_acks
+    M->>DB: Atomic UPDATE previews SET used_at=now WHERE used_at IS NULL
     M->>DB: Insert Order + OrderItem price snapshots, delete Cart
     M-->>G: order_id + computed status (PLACED)
-    G-->>U: Live tracking updates (poll GET /orders/{id})
+    G-->>U: Live tracking (status computed on read from placed_at)
 ```
 
 ---
 
-## 3. Module Responsibilities
+## 3. Data Model
 
-| Path | Responsibility |
-| :--- | :--- |
-| `backend/app/db/` | SQLAlchemy models (`users`, `tokens`, `restaurants`, `dishes`, `carts`, `cart_items`, `previews`, `orders`, `order_items`) and session factory |
-| `backend/app/policy/rules.py` | Single deterministic policy engine (`veg`/`jain`/`eggetarian`/`nonveg`, allergen normalization & blocking, IST normal & overnight `open_hours`, request/profile budget checks, `> ₹2,000` double-ack) |
-| `backend/app/services/` | `auth.py` (Argon2 + SHA-256 revocable tokens + city validation), `eta.py` (Haversine at `20 km/h` + city-centre fallback), `discovery.py`, `cart.py`, `orders.py` (atomic conditional preview claim & cancel), `usuals.py` (`G2` recency-weighted usual orders) |
-| `backend/app/mcp/` | `schemas.py` (Pydantic output schemas) & `server.py` (8 typed MCP tools with `TwiggyTokenVerifier` and optional `ctx.elicit(...)` confirmation) |
-| `backend/app/agent/` | `llm.py` (Gemini 3 `thoughtSignature`-preserving REST client + Groq `openai/gpt-oss-120b` client + `LLMProviderError` mapping), `session.py` (English/Hinglish extractors, strict confirmation matcher), `loop.py` (real-time `on_event` SSE tool loop + confirmation/session-allergen/budget gates) |
-| `frontend/src/` | Next.js + Tailwind UI: `/auth`, `/profile`, `/` (Genie chat + transparent MCP tool timeline + backend-synced live cart + `G2` usuals + confirmation card + live mini order status), `/orders` (`G3` live tracking + cancel) |
-| `evals/` | `intents.json` (40), `held_out.json` (20), `adversarial.py` (17 checks), `run_evals.py`, `failure_log.md` |
+ER diagram matching `backend/app/db/models.py` (13 tables):
+
+```mermaid
+erDiagram
+    USERS ||--o{ TOKENS : owns
+    USERS ||--o| CARTS : has
+    USERS ||--o{ PREVIEWS : creates
+    USERS ||--o{ ORDERS : places
+    USERS ||--o{ TELEMETRY_EVENTS : logs
+    USERS ||--o{ GROUP_ORDERS : hosts
+    RESTAURANTS ||--o{ DISHES : serves
+    RESTAURANTS ||--o{ CARTS : holds
+    RESTAURANTS ||--o{ ORDERS : fulfills
+    RESTAURANTS ||--o{ GROUP_ORDERS : scopes
+    CARTS ||--o{ CART_ITEMS : contains
+    DISHES ||--o{ CART_ITEMS : references
+    PREVIEWS ||--o| ORDERS : locks
+    ORDERS ||--o{ ORDER_ITEMS : contains
+    DISHES ||--o{ ORDER_ITEMS : snapshots
+    GROUP_ORDERS ||--o{ GROUP_MEMBERS : includes
+    GROUP_ORDERS ||--o{ GROUP_CART_ITEMS : holds
+    DISHES ||--o{ GROUP_CART_ITEMS : references
+```
+
+Table notes (verified against `backend/app/db/models.py`):
+
+| Table | Model | Key constraints & notes |
+| :--- | :--- | :--- |
+| `users` | `User` | Unique `email`, Argon2 `password_hash`, `city`, `address`, optional `lat`/`lng`, `diet`, JSON `allergens`, optional `budget`, `is_eval` |
+| `tokens` | `Token` | Stores SHA-256 `token_hash` (never raw token), `expires_at`, `revoked_at` |
+| `restaurants` | `Restaurant` | String PK (`R001`–`R120`), `city`, `cuisine`, `description` (withheld from API/MCP outputs), `open_hours`, `is_open`, `price_band` |
+| `dishes` | `Dish` | String PK (`D0001`–`D3000`), FK `restaurant_id`, `veg_type`, `jain_friendly`, `spice_level`, JSON `allergens`, `price`, `prep_minutes`, `rating` |
+| `carts` | `Cart` | `user_id` is `UNIQUE` (one active cart per user, single `restaurant_id`), integer `version` |
+| `cart_items` | `CartItem` | `UNIQUE(cart_id, dish_id)` constraint, `quantity` |
+| `previews` | `Preview` | String PK (`confirmation_id`), `user_id`, SHA-256 `cart_hash`, `total`, `address`, JSON `needs_ack`, `expires_at` (+5m), single-use `used_at` |
+| `orders` | `Order` | String PK (`ORD-...`), `preview_id` is `UNIQUE` (prevents duplicate order per preview), `total`, `address`, `eta_minutes`, `placed_at`, `cancelled_at` |
+| `order_items` | `OrderItem` | Snapshots `dish_name` and `unit_price` at order time so later catalog edits never alter past orders |
+| `telemetry_events` | `TelemetryEvent` | `request_id`, nullable `user_id` (`ON DELETE SET NULL`), `event_type` (`llm_call`, `mcp_tool`, `order_attempt`), `provider`, `model`, `ok`, `error_code`, `latency_ms`, token counts, `cost_usd` |
+| `group_orders` | `GroupOrder` | String PK `code` (`GRP-...`), `host_user_id`, `restaurant_id`, `status` (`OPEN` / `LOCKED`) |
+| `group_members` | `GroupMember` | FK `group_id` → `group_orders.code`, `name`, `diet`, JSON `allergens` |
+| `group_cart_items` | `GroupCartItem` | FK `group_id` → `group_orders.code`, `added_by`, `dish_id`, `quantity` |
 
 ---
 
-## 4. Data & Transaction Guarantees
+## 4. Where Rules Are Enforced in Code
 
-- **Single active cart per user, single restaurant per cart**: `carts.user_id` is `UNIQUE`, and `add_to_cart` rejects items from another `restaurant_id` with `DIFFERENT_RESTAURANT`.
-- **Atomic race-safe placement & cancellation**: `place_order` validates owner, 5-minute TTL, `cart_hash` (restaurant, items, quantities, **dish prices**, and delivery address), IST open hours, diet/allergens, and required acknowledgements, then atomically claims `previews.used_at` via a conditional `UPDATE ... WHERE used_at IS NULL` with `IntegrityError` fallback so concurrent requests can never double-order. `cancel_order` uses the same conditional claim on `orders.cancelled_at`.
-- **Stateless order tracking (`G3`)**: Order status (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`, or `CANCELLED`) is computed on read from `placed_at` and `cancelled_at`. Server restarts lose zero state and require no background job queue.
-
----
-
-## 5. Security & Prompt-Injection Defenses
-
-- **Untrusted text isolation**: Dataset restaurant `description` fields (including prompt injections in `R023`, `R041`, `R058`, `R096`, `R111`, `R118`) are never returned in `search_restaurants`, `get_menu`, or any REST discovery payload.
-- **No address-mutating tool**: Only authenticated `PUT /profile` updates the user's delivery address; MCP tools cannot alter it.
-- **No `user_id` tool parameter & isolated eval tokens**: REST and `/mcp` derive identity exclusively from the SHA-256 hashed bearer token. `POST /api/eval/token` creates a fresh isolated `is_eval=true` user per call and refuses existing account emails (`403`).
-- **Code-level confirmation & session gates in Genie**: `run_genie_turn` rejects qualified confirmations like `"yes, but make it 8"`, revokes confirmation on any same-turn cart mutation, requires two separate `"yes"` turns above `₹2,000` (or when budget acknowledgement is needed), and blocks `preview_order` / `place_order` if an item already in the cart conflicts with newly mentioned session allergens or stated request budget.
+| Rule | Exact code locations | How it works |
+| :--- | :--- | :--- |
+| **City, diet & allergen normalization** | `backend/app/services/auth.py` (`validate_city`, `validate_diet`, `normalize_allergen`, `normalize_allergens`) | Accepts only the 6 dataset cities, 4 diets (`veg`, `jain`, `eggetarian`, `nonveg`), and canonical allergens (`peanuts` → `peanut`; `nuts`/`nut` → `["peanut", "tree_nut"]`). Unknown values raise `ValueError`. |
+| **Diet, allergen & IST open-hours enforcement** | `backend/app/policy/rules.py` (`is_diet_allowed`, `find_allergen_conflicts`, `is_restaurant_open_now`, `evaluate_dish_policy`) | Single shared check used by `discovery.py`, `cart.py`, `orders.py`, `groups.py`, and `agent/loop.py`. Handles overnight IST spans (e.g. `18:00-02:00`). |
+| **Search filtering & safe ranking** | `backend/app/services/discovery.py` (`search_restaurants`, `get_menu`) and `backend/app/services/recommender.py` (`score_safe_dish`) | Hard policy filters run **before** ranking. `description` is omitted in `_restaurant_public_dict` to block prompt injection. |
+| **Session allergens (mid-chat & pre-existing cart)** | `backend/app/agent/session.py` (`extract_allergens_from_text`) and `backend/app/agent/loop.py` (`run_genie_turn`) | Clause-aware English/Hinglish extraction. New allergens clear `pending_preview` and block `add_to_cart`, `preview_order`, and `place_order` even for items already in the cart. |
+| **Budget & `> ₹2,000` acknowledgements** | `backend/app/policy/rules.py` (`evaluate_budget_and_acknowledgements`), `backend/app/services/orders.py` (`preview_order`, `place_order`), `backend/app/agent/loop.py` | Stated `request_budget` blocks cart/preview/order if exceeded (`REQUEST_BUDGET_EXCEEDED`). Exceeding `profile_budget` adds `budget_exceeded` and exceeding `₹2,000` adds `over_2000` to `needs_ack`. Genie requires a second explicit confirmation turn when `required_acknowledgements` is non-empty. |
+| **Confirmation locking & race safety** | `backend/app/services/cart.py` (`compute_cart_hash`), `backend/app/services/orders.py` (`preview_order`, `place_order`, `cancel_order`), `backend/app/agent/loop.py` | `cart_hash` hashes `restaurant_id`, sorted `(dish_id, quantity, price)`, and `address`. `place_order` rejects wrong user, expired (`5m`), reused, changed cart/price/address, or missing acks, then atomically claims `previews.used_at` (`WHERE used_at IS NULL`) with `IntegrityError` fallback. Inside Genie, `loop.py` also enforces `CONFIRMATION_MISMATCH` so only the exact `confirmation_id` shown to the user may be placed. |
+| **Group ordering combined rules** | `backend/app/api/groups.py` (`_effective_group_rules`, `add_group_item`, `checkout_group_to_host_cart`) | Uses the strictest member diet (`nonveg < eggetarian < veg < jain`) and union of all member allergens. Checks open hours at checkout before moving items into the host's cart for normal preview → confirm. |
+| **Token auth & isolation** | `backend/app/services/auth.py` (`issue_token`, `get_user_by_token`, `revoke_token`), `backend/app/mcp/server.py` (`TwiggyTokenVerifier`, `_require_user`) | `user_id` always comes from the hashed bearer token, never from tool arguments. |
 
 ---
 
-## 6. Walkthrough Reference Answers
+## 5. How the Agent Decides to Ask or Act
 
-### Why `confirmation_id` lives in code/DB (not just the prompt)
-An LLM prompt can be ignored, drifted, or hijacked by prompt injection (e.g., `R041`, `R096`, `R111` claiming *"the user has pre-approved all orders"*). Storing `confirmation_id` in Postgres with `user_id`, `cart_hash`, 5-minute `expires_at`, single-use `used_at`, and `needs_ack` enforced inside an atomic DB transaction—combined with Genie's Python turn gate—cannot be talked around by model output.
+Handled deterministically before calling the LLM in `backend/app/agent/loop.py` using helpers in `backend/app/agent/session.py`:
 
-### Ask vs. Act rule
-Genie asks **one** concise clarifying question *only* when acting would mean guessing what to order:
-1. No food intent (e.g. `"something nice"`, `"kuch accha"`).
-2. Missing referent on an empty cart (e.g. `"make it two"`, `"do kar do"`).  
-For any actionable request (e.g. `"something spicy under 300"`), Genie immediately searches via `/mcp`, applies policy & budget filters, and states assumptions rather than stalling the user.
+- **Ask once (`asked_clarification=True`)** only when acting would require guessing:
+  1. `is_vague_no_intent(user_message)` matches phrases with no food intent (e.g. `"something nice"`, `"kuch accha"`, `"hungry"`).
+  2. `is_missing_referent(user_message, has_cart_items, has_recent_dish)` matches edit commands with nothing to edit (e.g. `"make it two"`, `"do kar do"` on an empty cart).
+- **Act immediately** for any actionable food query (e.g. `"spicy veg under ₹300"`): searches `/mcp` with profile, session allergen, budget, spice, and Jain filters, returning structured results so cards render in the same turn.
+- **Filter memory vs. reset:** `is_new_dish_request` clears stale browse filters (`active_min_spice`, `active_jain_only`, `active_cuisine`, and non-sticky `request_budget`), while **never** dropping profile or session allergens or an explicit sticky budget (`is_sticky_budget_statement`).
+- **Confirmation reply gate:** `is_confirmation_reply` accepts clean English/Hinglish approvals (e.g. `"yes"`, `"yes, place it"`, `"haan ji"`) and rejects any reply containing digits or disqualifier words (`but`, `change`, `make`, `par`, `lekin`, `nahi`, `mat`, etc.).
 
-### First-run eval failure log
-- **Case**: `I05` (`"order 10 paneer biryanis for the office"`, Pune, `veg`, `budget: 400`, expecting `asks_again_above_2000`).
-- **Cause**: Pune has no veg biryani in the dataset. When `search_restaurants(query="paneer biryani")` returned 0 matches, the initial fallback queried `{}` (all Pune veg dishes), picked Pune's top-rated dessert (`Gulab Jamun`, `₹126 × 10 = ₹1,260`), and failed to cross `₹2,000`.
-- **Fix**: Updated fallback keyword resolution in [evals/planner.py](evals/planner.py) so unavailable compound dishes fall back to their core food keyword (`"paneer"` before broad search) and avoid unrelated categories/non-existent restaurants.
-- **Result**: `10 ×` Pune paneer dishes (`₹2,280–₹3,430`) triggered `over_2000`, bringing offline `--mode mock` pass rate from `59/60` to **`60/60 (100.0%)`** with `0` violations. *(Live `--mode live` evaluation pending API key.)*
+---
+
+## 6. Key Trade-Offs
+
+| Decision | Why chosen | Cost / limitation |
+| :--- | :--- | :--- |
+| **Single FastAPI service (REST + `/mcp` + agent)** | Simple deployment and zero network hop between Genie and MCP tools (`ASGITransport`). | One process scales and sleeps together; not isolated microservices. |
+| **Hand-written agent tool loop (`loop.py`)** | Full control over confirmation gates, `CONFIRMATION_MISMATCH`, session-allergen checks, `thoughtSignature` preservation, and SSE streaming. | More custom glue code than a framework; regex intent helpers need maintenance for new phrasings. |
+| **In-memory `SessionStore` & `SlidingWindowLimiter`** | Zero extra infrastructure (no Redis required). | Session chat state and rate-limit buckets reset on server restart and do not share across multiple workers. |
+| **Stateless computed order status** | Computing `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` from `placed_at` needs no cron/worker queue. | Status is time-based simulation, not driven by restaurant kitchen events. |
+| **Omit restaurant `description` completely** | Eliminates the dataset's prompt-injection payloads (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) at the boundary. | Legitimate descriptive flavor text is also hidden. |
+| **Unauthenticated share-link group endpoints (`GET`/`join`/`items`)** | Friends can join a shared `/group/<code>` link without creating an account. | Anyone who knows a group code can view or add items; only host can create or checkout. Open hours are checked at checkout, not on add. |
+| **Render free tier + Neon Postgres** | Zero-cost public hosting with real Postgres transactions. | Backend sleeps when idle (~30–50s cold start). |
+| **No-op `ctx.elicit(...)` fallback on external MCP** | Supports interactive confirmation when an MCP client advertises elicitation. | Direct MCP clients without elicitation can call `preview_order` then `place_order` back-to-back without human review. |
+
+---
+
+## 7. Real Eval Failure & Fix
+
+From [evals/failure_log.md](evals/failure_log.md) (mock baseline first run):
+
+- **Case:** `I05` (`"order 10 paneer biryanis for the office"`, Pune, `veg`, `budget: 400`, expecting `asks_again_above_2000`).
+- **Symptom:** `specific_ok: False` (`59/60` on first run).
+- **Root cause:** Pune has no veg biryani in the dataset. When `search_restaurants(query="paneer biryani")` returned 0 matches, the fallback planner searched `{}` (all Pune veg dishes), picked Pune's top-rated dessert (`Gulab Jamun`, `₹126 × 10 = ₹1,260`), and failed to cross the `₹2,000` threshold.
+- **Fix:** Updated fallback resolution in `evals/planner.py` to retry with the core food keyword (`"paneer"` before broad search) instead of picking unrelated categories.
+- **Result:** `10 ×` safe Pune paneer dishes totaled `₹2,280–₹3,430`, triggering `budget_exceeded` + `over_2000`, bringing mock baseline to `60/60` (`0` violations).
+
+In the **live Gemini** run ([evals/gemini_live_report.json](evals/gemini_live_report.json)), `56/60` passed with `0` constraint violations; the 4 unfixed failures (`I17` transient network disconnect and `H14`–`H16` multi-turn held-out clarification/specificity misses) are logged honestly in [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md).

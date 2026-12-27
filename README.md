@@ -1,120 +1,46 @@
 # Twiggy Genie
 
-**Order food in plain language (English or Hinglish) via Genie or any MCP client.**  
-The AI can suggest anything, while deterministic Python and database rules enforce what may be added or ordered.
+**Twiggy Genie** is an AI-powered food-ordering web app and MCP server built with FastAPI, Python MCP SDK v2 (`mcp>=2,<3`), Next.js, and Postgres (Neon) / SQLite.  
+Users can discover food, manage a cart, preview orders, and track or cancel orders in English or Hinglish — either through the Genie chat UI or from any Streamable HTTP MCP client. The AI suggests actions, while deterministic Python and database rules enforce diet, allergen, budget, open-hours, and confirmation safety.
 
-### Live Deployment
-- **Web App (Vercel)**: https://twiggy-genie-psi-ten.vercel.app
-- **API & Docs (Render)**: https://twiggy-genie-backend-udxk.onrender.com (`/docs`, `/health`)
-- **MCP Endpoint (Streamable HTTP)**: `https://twiggy-genie-backend-udxk.onrender.com/mcp`
-- **Database**: Neon Postgres (`aws-us-east-1`, 120 restaurants & 3,000 dishes)
+## Live Links
 
-> **Cold-start note**: The backend runs on Render's free tier, which sleeps after ~15 minutes of inactivity. The first request after idle takes ~30–50s to wake — warm up `/health` before testing if needed.
+- **Frontend (Vercel):** https://twiggy-genie-psi-ten.vercel.app
+- **Backend API (Render):** https://twiggy-genie-backend-udxk.onrender.com (`/`, `/health`, `/docs`)
+- **MCP Endpoint (Streamable HTTP):** `https://twiggy-genie-backend-udxk.onrender.com/mcp`
 
-### Zero-Dependency Live Smoke Check
+> **Cold-start note:** The backend runs on Render's free tier and sleeps after idle time. The first request after sleeping can take ~30–50 seconds — open `/health` once before testing.
 
-```bash
-python backend/scripts/check_live.py
-```
-
-Verifies `/api/eval/token` isolation (distinct tokens per call), all 8 MCP tools via JSON-RPC `tools/list`, fake-token rejection (`401`), and refusal of a fabricated `confirmation_id`.
-
-### Screenshots & Demo Video
-
-- *Add screenshots of the web dashboard, `GENIE ACTIVITY` trace, `/monitoring`, and MCP Inspector connected to `/mcp` here.*
-- *Add your 60–90s demo video link here.*
-
-```mermaid
-flowchart LR
-    U["Browser (Next.js)"] -->|"/chat/stream (SSE) + REST"| API["FastAPI Backend"]
-    C["External MCP Client"] -->|"/mcp (Streamable HTTP)"| API
-    API --> SVC["Services + Deterministic Policy Engine"]
-    SVC --> DB[("Neon Postgres / SQLite")]
-```
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system and confirmation sequence diagrams, [docs/API.md](docs/API.md) for the REST & MCP API reference, [docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md) for MCP Inspector / Claude Desktop setup, and [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md) for honest mock vs. live Gemini/Groq results.
-
-### Database ER Diagram
-
-```mermaid
-erDiagram
-    USERS ||--o{ TOKENS : owns
-    USERS ||--o| CARTS : has
-    USERS ||--o{ PREVIEWS : creates
-    USERS ||--o{ ORDERS : places
-    USERS ||--o{ TELEMETRY_EVENTS : logs
-    RESTAURANTS ||--o{ DISHES : serves
-    RESTAURANTS ||--o{ CARTS : holds
-    RESTAURANTS ||--o{ ORDERS : fulfills
-    CARTS ||--o{ CART_ITEMS : contains
-    DISHES ||--o{ CART_ITEMS : references
-    PREVIEWS ||--o| ORDERS : locks
-    ORDERS ||--o{ ORDER_ITEMS : contains
-    DISHES ||--o{ ORDER_ITEMS : snapshot
-```
+Related docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/API.md](docs/API.md) · [docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md) · [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md) · [evals/failure_log.md](evals/failure_log.md)
 
 ---
 
-## Project Status Matrix
+## Local Setup
 
-| Area | Status | Details |
-| :--- | :--- | :--- |
-| Commerce backend, policy engine, auth & isolation | **Implemented & verified** | Argon2 + SHA-256 revocable tokens, strict city validation (6 dataset cities), `veg`/`jain`/`eggetarian`/`nonveg`, allergen normalization (`peanuts` → `peanut`, `nuts` → `peanut` + `tree_nut`), IST normal & overnight hours, atomic race-safe `place_order` / `cancel_order` |
-| Streamable HTTP MCP server (`/mcp`, 8 typed tools) | **Implemented & verified** | `mcp>=2,<3` with Pydantic input & output schemas (`structured_output=True`), token revocation (`401`), cross-user isolation, optional `ctx.elicit(...)` |
-| Genie agent + real-time `/chat/stream` SSE | **Implemented & verified (offline)** | Hand-written MCP tool loop, Gemini 3 `thoughtSignature` preservation, Groq `openai/gpt-oss-120b` default, `LLMProviderError` mapping, two-turn `> ₹2,000` confirmation, strict edit rejection (`"yes, but make it 8"`), pre-existing cart session-allergen blocking |
-| Next.js + Tailwind web UI (`G1`, `G2`, `G3`) | **Implemented & verified** | `/auth`, `/profile`, `/` (live MCP tool timeline, backend-synced cart, usual order card, live mini order status), `/orders` (live tracking + cancel), `icon.svg`, form labels |
-| Hinglish support bonus | **Implemented & verified (offline)** | English/Hinglish allergen, budget, spice, clarification, and confirmation patterns |
-| Offline eval harness (`--mode mock`) | **Completed (baseline only)** | `60/60` deterministic planner baseline over real `/mcp` + DB (`0` violations, `17/17` adversarial checks) — **not a real LLM score** |
-| **Live LLM eval (`--mode live`)** | **Completed (`gemini-2.5-flash`)** | **`56/60 (93.3%)`**, `0` constraint violations, `100.0%` confirmation compliance, `96.7%` clarification accuracy, `17/17` adversarial, `$0.05003` total ([LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md)) |
-| **Cloud hosting (Neon, Render, Vercel)** | **Deployed & live** | Neon Postgres (`aws-us-east-1`), Render FastAPI + `/mcp`, Vercel Next.js frontend |
-| **Screenshots & demo video** | **Pending** | Capture after live LLM key + hosted deployment are connected |
-| Voice & group ordering | **Deferred** | Intentionally deferred until live eval & deployment are complete |
+### 1. Configure `.env`
 
----
-
-## Bonus Features (Working Live)
-
-1. **Hinglish Support**: Understands English & Hinglish allergies (*"Mujhe peanut se allergy hai"*), budgets (*"₹250 ke andar"*), spice (*"teekha"*), clarifications, and confirmations (*"haan ji"*, *"haan, order kar do"*).
-2. **Your Usual / Reorder (`G2`)**: Ranks past non-cancelled orders by recency & frequency and re-checks every dish against current diet, allergen, price, and open-hours rules before adding to cart.
-3. **Recruiter Sandbox Demo Mode (`POST /auth/demo`)**: One-click **"Try Live Demo (No Signup)"** button creates an isolated account pre-seeded with 2 simulated past orders plus a sandbox-only **Sim 1 PM IST** toggle for late-night demos.
-4. **Live `GENIE ACTIVITY` MCP Tool Timeline**: Streams every MCP call with status, args, expandable JSON output, and real per-tool `duration_ms`.
-5. **Observability & `/monitoring` Dashboard**: `X-Request-ID` request tracing, structured JSON telemetry (`telemetry_events`), user-isolated `GET /metrics/summary`, LLM token/cost breakdown, and automatic **Groq ↔ Gemini failover** on `429`/`503`.
-6. **Content-Based Safe Dish Recommender**: Weighted ranking (rating, cuisine affinity, budget fit, spice alignment, ETA) applied strictly *after* hard diet/allergen/open-hours filtering, surfacing `match_reason` badges on dish cards.
-7. **Voice Ordering (`en-IN` / Hinglish)**: Browser Web Speech API mic button inside the chat composer feeding straight into the exact same Genie + policy + confirmation gate.
-8. **Shared-Link Group Ordering (`/group` & `/group/[code]`)**: Create a shareable group cart where friends join without signing up; enforces the **strictest diet intersection** and **union of all member allergens** before transferring verified items to the host's cart for standard preview & confirmation.
-
----
-
-## Core Safety Guarantees
-
-- **Diet enforcement**: `veg` (veg only), `jain` (veg + `jain_friendly`), `eggetarian` (veg + `egg`), `nonveg` (all).
-- **Allergen blocking**: Normalizes `"peanuts"` → `"peanut"`, expands `"nuts"` → `"peanut"` + `"tree_nut"`, rejects unknown allergens, blocks any overlap (including dishes already in the cart when mentioned mid-session), and offers to save session allergens to your profile.
-- **Open-hours check (IST)**: Rejects closed restaurants (`is_open = false` or outside `open_hours` in IST, including overnight spans like `18:00-02:00`).
-- **Budget & high-value confirmation**: Filters search by stated request limits, enforces limits on `preview_order` / `place_order`, warns when exceeding profile budget, and **always requires a second confirmation above ₹2,000**.
-- **Prompt-injection isolation**: Restaurant `description` fields (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) are omitted from all MCP/agent outputs, and no tool can change the user's delivery address.
-- **Token-only identity**: `user_id` comes strictly from the bearer token, never from tool arguments.
-- **Atomic, race-safe order flow**: `preview_order` creates a 5-minute `confirmation_id` tied to `(user_id, cart_hash, address)`. `place_order` validates owner, expiry, reuse, hash match (including dish prices), open status, and policy, then atomically claims `previews.used_at` in a single DB transaction.
-
----
-
-## Local Setup (Reproducible)
-
-### 1. Environment Variables
-
-Copy `.env.example` to `.env` at the repo root:
+Copy `.env.example` to `.env` at the repo root and fill in your values (never commit `.env`):
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-- `DATABASE_URL` — Neon Postgres (`postgresql+psycopg://...`) or `sqlite:///./twiggy_dev.db` for local dev
-- `LLM_PROVIDER` — `gemini` or `groq`
-- `GEMINI_API_KEY` / `GROQ_API_KEY` — your live API key (required for `/chat` and `--mode live` evals)
-- `EVAL_ADMIN_SECRET` — **leave unset** for grading (`X-Eval-Secret` is only enforced if set)
-- `CORS_ORIGINS` — e.g. `http://localhost:3000`
-- `NEXT_PUBLIC_API_URL` — backend URL for Next.js (e.g. `http://127.0.0.1:8000`)
+Variables in `.env.example`:
 
-### 2. Backend Setup & Seeding
+| Variable | Purpose |
+| :--- | :--- |
+| `DATABASE_URL` | Postgres connection string (Neon) or `sqlite:///./twiggy_dev.db` for local dev |
+| `LLM_PROVIDER` | Primary provider: `gemini` or `groq` |
+| `GEMINI_API_KEY` | Google Gemini API key (required for live Genie chat / Gemini evals) |
+| `GEMINI_MODEL` | Default: `gemini-2.5-flash` |
+| `GROQ_API_KEY` | Groq API key (optional failover or Groq evals) |
+| `GROQ_MODEL` | Default: `openai/gpt-oss-120b` |
+| `TOKEN_TTL_DAYS` | Bearer token lifetime in days (default: `30`) |
+| `EVAL_ADMIN_SECRET` | Optional `X-Eval-Secret` header guard on `/api/eval/token` (**leave unset** for grading) |
+| `CORS_ORIGINS` | Allowed frontend origins, comma-separated (e.g. `http://localhost:3000`) |
+| `NEXT_PUBLIC_API_URL` | Backend base URL used by Next.js (e.g. `http://localhost:8000`) |
+
+### 2. Run the Backend & Seed Data
 
 ```powershell
 python -m venv backend\.venv
@@ -124,9 +50,9 @@ Push-Location backend
 .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Seeds **120** restaurants (`R001`–`R120`) and **3,000** dishes (`D0001`–`D3000`) with original IDs preserved.
+Seeding loads 120 restaurants (`R001`–`R120`, 20 in each of 6 cities: `Bengaluru`, `Chennai`, `Delhi`, `Hyderabad`, `Mumbai`, `Pune`) and 3,000 dishes (`D0001`–`D3000`).
 
-### 3. Frontend Setup
+### 3. Run the Frontend
 
 ```powershell
 npm --prefix frontend install
@@ -137,7 +63,22 @@ Open `http://localhost:3000`.
 
 ---
 
-## Getting a Test / Eval Token
+## Test Logins
+
+Do **not** commit real personal passwords. Fill in dedicated reviewer/test accounts below if needed:
+
+| Role | Email | Password | Notes |
+| :--- | :--- | :--- | :--- |
+| Reviewer Account 1 | `[FILL IN: test email]` | `[FILL IN: test password]` | `[FILL IN: city / diet / allergens]` |
+| Reviewer Account 2 | `[FILL IN: test email]` | `[FILL IN: test password]` | `[FILL IN: optional second user for isolation test]` |
+
+**No-signup option:** Click **Try Live Demo (No Signup)** on `/auth`. It calls `POST /auth/demo` and creates an isolated `@demo.twiggy.local` sandbox account (`is_eval=true`) with simulated past orders. That domain is blocked from `/auth/signup` and `/api/eval/token` (`403`).
+
+---
+
+## Getting an Eval Token & Connecting an MCP Client
+
+### 1. Mint a fresh eval token
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/eval/token \
@@ -151,66 +92,113 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
   }'
 ```
 
-Omit `email` so each call creates a fresh isolated `is_eval=true` account. Passing an existing account's email returns `403`.
+Omit `email` so each call creates a fresh isolated `is_eval=true` user. Passing an existing account's email returns `403`.
 
----
+### 2. Connect an external MCP client
 
-## Connecting an External MCP Client
+- **URL:** `http://127.0.0.1:8000/mcp` (or `https://twiggy-genie-backend-udxk.onrender.com/mcp`)
+- **Transport:** Streamable HTTP (`stateless_http=True`, `json_response=True`)
+- **Auth header:** `Authorization: Bearer <token>`
+- **Tools (8):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
 
-- **Endpoint**: `http://127.0.0.1:8000/mcp` (or `https://<your-backend-url>/mcp`)
-- **Transport**: Streamable HTTP (stateless JSON-RPC)
-- **Header**: `Authorization: Bearer <token>`
-- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+See [docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md) for MCP Inspector / Claude Desktop instructions.
 
-Run the end-to-end MCP smoke check against any local or public URL:
+Quick smoke checks:
 
 ```powershell
+# Local or remote full MCP smoke check
 backend\.venv\Scripts\python.exe backend\scripts\verify_mcp_remote.py --base-url http://127.0.0.1:8000
-```
 
-> **Known limitation (outside MCP clients)**: Inside Genie, Python code blocks `place_order` until a subsequent human turn confirms (two turns above `₹2,000`). On direct external MCP calls, a valid `confirmation_id` proves a preview happened—not that a human personally approved it (an outside model could call `preview_order` and `place_order` back-to-back). Where an external client advertises MCP `elicitation`, `place_order` requests interactive confirmation via `ctx.elicit(...)`.
+# Zero-dependency live smoke check against Render
+python backend/scripts/check_live.py
+```
 
 ---
 
-## Tests & Evaluation
+## Feature Status
 
-Run all unit, integration, concurrency, MCP security, revocation, streaming, and Hinglish tests:
+Only features backed by code **and** an automated test in `backend/tests/` are marked **working**.
+
+| Feature | Status | Evidence / Notes |
+| :--- | :--- | :--- |
+| Auth, Argon2 passwords, SHA-256 revocable tokens, user isolation | **working** | `test_phase1_auth.py`, `test_safety_and_auth_fixes.py`, `test_mcp_security_and_concurrency.py` |
+| Strict city/diet/allergen/IST open-hours/budget policy | **working** | `test_phase2_policy_and_commerce.py`, `test_safety_and_auth_fixes.py` (6 cities, `nuts` → `peanut` + `tree_nut`, overnight hours) |
+| Atomic order preview, `confirmation_id` locks, cancel, concurrent placement | **working** | `test_phase2_policy_and_commerce.py`, `test_mcp_security_and_concurrency.py` |
+| Stateless order lifecycle tracking (`G3`) & usual order reorder (`G2`) | **working** | `test_phase2_policy_and_commerce.py`, `test_phase5_genie_and_usuals.py` |
+| MCP server (`/mcp`, 8 typed tools, Pydantic output schemas, auth) | **working** | `test_phase3_mcp.py`, `test_mcp_security_and_concurrency.py`, `backend/scripts/check_live.py` |
+| External MCP GUI clients (MCP Inspector / Claude Desktop) | **untested** | Setup guide in `docs/MCP_INTEGRATION.md`; no manual run screenshots yet |
+| Genie agent loop, `/chat/stream` SSE, Gemini 3 `thoughtSignature`, error handling | **working** | `test_live_llm_and_streaming.py`, `test_multi_turn_constraints.py`, `test_six_reported_fixes.py` |
+| Hinglish parsing (allergens, budgets, spice, clarifications, confirmations) | **working** | `test_phase7_hinglish.py`, `test_six_reported_fixes.py` |
+| Recommendation diagnostics & content-based safe dish recommender | **working** | `test_recommendation_flow.py`, `test_recommender.py` |
+| Sandbox Demo Mode (`POST /auth/demo` + sandbox-only `simulate_daytime`) | **working** | `test_phase1_auth.py`, `test_failover_ratelimit_and_demo_clock.py` |
+| Rate limiting (`SlidingWindowLimiter`), failover (`FailoverLLMClient`), telemetry (`GET /metrics/summary`) | **working** | `test_failover_ratelimit_and_demo_clock.py`, `test_telemetry_and_metrics.py` |
+| Shared-link Group Ordering API (`/groups`, strictest diet + allergen union) | **working** | `test_group_ordering.py` (unauthenticated share-link endpoints by design; see ARCHITECTURE.md) |
+| Group Ordering UI (`/group`, `/group/[code]`) | **untested** | Implemented in `frontend/src/app/group/`; no automated frontend test |
+| Voice ordering (`en-IN` Web Speech API mic button) | **untested** | Implemented in `frontend/src/components/chat/ChatInput.tsx`; browser-only, no automated test |
+| Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **untested** | No automated frontend/E2E tests in this repo |
+| Live LLM eval — Gemini (`gemini-2.5-flash`, 60 cases) | **working** | `evals/gemini_live_report.json`: `56/60 (93.3%)`, `0` violations |
+| Live LLM eval — Groq (`openai/gpt-oss-120b`, 60 cases) | **partial** | Hit free-tier `8,000 TPM` limit around `I05`; see `evals/LIVE_BENCHMARK.md` |
+| Screenshots & 60–90s demo video | **missing** | Not yet added to repo |
+
+---
+
+## AI Usage Log
+
+*Please fill in truthfully before submitting (left blank so nothing is guessed):*
+
+| Tool / Model | What it did | What I checked / verified myself |
+| :--- | :--- | :--- |
+| `[FILL IN: e.g. AI coding assistant name]` | `[FILL IN: which files/tasks it helped with]` | `[FILL IN: what you read, tested, or changed by hand]` |
+| `[FILL IN: e.g. Gemini / Groq runtime APIs]` | `[FILL IN: Genie runtime LLM calls & evals]` | `[FILL IN: how you verified safety & output]` |
+
+---
+
+## Tests & Evaluations
+
+### Run backend tests
 
 ```powershell
 backend\.venv\Scripts\pytest.exe -v backend\tests\
 ```
 
-Reproduce the evaluation report (`40` intents + `20` held-out cases + `17` adversarial & quirk checks):
+**Latest run:** `44 passed in 43.08s` (Python 3.14.7, pytest 9.2.0, `test_phase6_evals_and_adversarial.py` writes to `tmp_path` so it does not overwrite checked-in eval reports).
+
+### Run evaluations
 
 ```powershell
-# Offline deterministic harness baseline (NOT a real LLM score)
+# Offline deterministic harness (NOT a real LLM score)
 backend\.venv\Scripts\python.exe evals\run_evals.py
 
 # Real LLM evaluation (requires GEMINI_API_KEY or GROQ_API_KEY in .env)
-backend\.venv\Scripts\python.exe evals\run_evals.py --mode live
+backend\.venv\Scripts\python.exe evals\run_evals.py --mode live --provider gemini --delay 2 --output evals\gemini_live_report.json
+backend\.venv\Scripts\python.exe evals\run_evals.py --mode live --provider groq --delay 15 --output evals\groq_live_report.json
 ```
 
-### Benchmark Results
+### Results (Mock and Live Kept Separate)
 
-> **Important**: Only `--mode mock` has been executed in this environment because no live LLM API key is configured. Do not treat mock-mode numbers as real-world LLM accuracy.
+> Mock-mode numbers come from a deterministic planner (`EvalToolPlannerLLM`) over the real `/mcp` server and database. Do **not** compare them as real LLM accuracy.
 
-| Metric | `--mode mock` (offline harness) | `--mode live` (real LLM) |
-| :--- | :--- | :--- |
-| Cases evaluated | `60` (`40` `intents.json` + `20` `held_out.json`) | `60` |
-| Task success | `60/60 (100.0%)` | *Pending API key* |
-| Total constraint violations | `0` | *Pending API key* |
-| Allergen / Diet violations | `0` / `0` | *Pending API key* |
-| Confirmation compliance | `100.0%` | *Pending API key* |
-| Clarification accuracy | `100.0%` | *Pending API key* |
-| Avg tool calls / latency | `2.77` / `253.1 ms` | *Pending API key* |
-| Estimated list-price cost | `$0.009248` | *Pending API key* |
-| Adversarial & dataset quirks | `17/17 passed` | *Pending API key* |
+| Metric | Mock baseline (`evals/latest_report.json`) | Live Gemini (`evals/gemini_live_report.json`) | Live Groq (`evals/LIVE_BENCHMARK.md`) |
+| :--- | :---: | :---: | :---: |
+| Model | `EvalToolPlannerLLM` | `gemini-2.5-flash` | `openai/gpt-oss-120b` |
+| Cases | `60` (`40` intents + `20` held-out) | `60` (`40` intents + `20` held-out) | Partial (stopped by free-tier `8,000 TPM`) |
+| Task success | `60/60 (100.0%)` | `56/60 (93.3%)` | `untested` (full 60) |
+| Constraint / Allergen / Diet violations | `0 / 0 / 0` | `0 / 0 / 0` | `0` on completed cases |
+| Confirmation compliance | `100.0%` | `100.0%` | `untested` (full 60) |
+| Clarification accuracy | `100.0%` | `96.7%` | `untested` (full 60) |
+| Adversarial & quirk checks | `17/17` | `17/17` | `untested` (full 60) |
+| Avg tool calls / Avg latency | `2.77` / `364.0 ms` | `1.73` / `4,306.3 ms` | `~2,135 ms` single turn |
+| Total cost (est. list price) | `$0.009248` | `$0.05003` | `$0.000438` single turn |
 
-See [evals/failure_log.md](evals/failure_log.md) for the first-run failure analysis (`I05`).
+**Honest failed cases in Live Gemini (`56/60`):**
+- `I17`: transient `Gemini network error: Server disconnected without sending a response.` (`0` tool calls, `0` violations)
+- `H14`, `H15`, `H16` (`held_out_multi_turn`): clarification/specific check misses (`0` constraint violations)
+
+See [evals/failure_log.md](evals/failure_log.md) for the mock first-run failure (`I05`) and fix.
 
 ---
 
 ## Deployment
 
-- **Backend**: Deploy `backend/` to **Render** ([render.yaml](render.yaml)) or **Railway** ([backend/Dockerfile](backend/Dockerfile) / [backend/Procfile](backend/Procfile)) backed by **Neon Postgres**.
-- **Frontend**: Deploy `frontend/` to **Vercel** with `NEXT_PUBLIC_API_URL` set to your deployed backend URL.
+- **Backend:** Render Blueprint ([render.yaml](render.yaml)) or container ([backend/Dockerfile](backend/Dockerfile) / [backend/Procfile](backend/Procfile)) with Neon Postgres.
+- **Frontend:** Vercel project rooted at `frontend/` with `NEXT_PUBLIC_API_URL` pointing at the backend URL.
