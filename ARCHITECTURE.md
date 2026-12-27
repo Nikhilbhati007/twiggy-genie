@@ -148,14 +148,11 @@ Handled deterministically before calling the LLM in `backend/app/agent/loop.py` 
 
 ---
 
-## 7. Real Eval Failure & Fix
+## 7. Real Live-Run Failure & Fix
 
-From [evals/failure_log.md](evals/failure_log.md) (mock baseline first run):
+- **Bug (commit `831b36a`):** During live Gemini tool-calling tests, `GeminiLLMClient` sent tool responses (`functionResponse` parts) with `"role": "function"`. Gemini's `v1beta` REST API rejected those follow-up turns with `HTTP 400`, breaking multi-step MCP tool loops inside the real Genie agent.
+- **Fix:** In `backend/app/agent/llm.py` (`GeminiLLMClient.generate`), changed `contents.append({"role": "function", "parts": func_parts})` to `contents.append({"role": "user", "parts": func_parts})`.
+- **Regression test:** Added assertions in `backend/tests/test_live_llm_and_streaming.py::test_gemini3_preserves_thought_signature_across_tool_turns` confirming all outgoing `contents` roles are `"user"` or `"model"` and the `functionResponse` turn uses `"role": "user"`.
+- **Result:** Live `gemini-2.5-flash` completed all 60 eval cases in [evals/gemini_live_report.json](evals/gemini_live_report.json) (`56/60`, `0` constraint violations, `17/17` adversarial). The 4 unfixed live misses (`I17` transient network disconnect and `H14`–`H16` multi-turn held-out clarification/specificity misses) are logged honestly in [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md).
 
-- **Case:** `I05` (`"order 10 paneer biryanis for the office"`, Pune, `veg`, `budget: 400`, expecting `asks_again_above_2000`).
-- **Symptom:** `specific_ok: False` (`59/60` on first run).
-- **Root cause:** Pune has no veg biryani in the dataset. When `search_restaurants(query="paneer biryani")` returned 0 matches, the fallback planner searched `{}` (all Pune veg dishes), picked Pune's top-rated dessert (`Gulab Jamun`, `₹126 × 10 = ₹1,260`), and failed to cross the `₹2,000` threshold.
-- **Fix:** Updated fallback resolution in `evals/planner.py` to retry with the core food keyword (`"paneer"` before broad search) instead of picking unrelated categories.
-- **Result:** `10 ×` safe Pune paneer dishes totaled `₹2,280–₹3,430`, triggering `budget_exceeded` + `over_2000`, bringing mock baseline to `60/60` (`0` violations).
-
-In the **live Gemini** run ([evals/gemini_live_report.json](evals/gemini_live_report.json)), `56/60` passed with `0` constraint violations; the 4 unfixed failures (`I17` transient network disconnect and `H14`–`H16` multi-turn held-out clarification/specificity misses) are logged honestly in [evals/LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md).
+*(Note: [evals/failure_log.md](evals/failure_log.md) also records an earlier offline failure, `I05`, which was a fix to the deterministic mock planner in `evals/planner.py`, not the real agent.)*

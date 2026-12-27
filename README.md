@@ -124,7 +124,8 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Auth, Argon2 passwords, SHA-256 revocable tokens, user isolation | **working** | `test_phase1_auth.py`, `test_safety_and_auth_fixes.py`, `test_mcp_security_and_concurrency.py` |
 | Strict city/diet/allergen/IST open-hours/budget policy | **working** | `test_phase2_policy_and_commerce.py`, `test_safety_and_auth_fixes.py` (6 cities, `nuts` → `peanut` + `tree_nut`, overnight hours) |
 | Atomic order preview, `confirmation_id` locks, cancel, concurrent placement | **working** | `test_phase2_policy_and_commerce.py`, `test_mcp_security_and_concurrency.py` |
-| Stateless order lifecycle tracking (`G3`) & usual order reorder (`G2`) | **working** | `test_phase2_policy_and_commerce.py`, `test_phase5_genie_and_usuals.py` |
+| Usual order reorder (`G2`) | **working** | `test_phase5_genie_and_usuals.py` |
+| Order tracking (`G3`) | **partial** | Backend computes status from `placed_at` with `track_order` / `cancel_order` (`test_phase2_policy_and_commerce.py`); `/orders` polls every 5s via `setInterval` instead of pushing updates into chat over SSE/WebSocket |
 | MCP server (`/mcp`, 8 typed tools, Pydantic output schemas, auth) | **working** | `test_phase3_mcp.py`, `test_mcp_security_and_concurrency.py`, `backend/scripts/check_live.py` |
 | External MCP GUI clients (MCP Inspector / Claude Desktop) | **untested** | Setup guide in `docs/MCP_INTEGRATION.md`; no manual run screenshots yet |
 | Genie agent loop, `/chat/stream` SSE, Gemini 3 `thoughtSignature`, error handling | **working** | `test_live_llm_and_streaming.py`, `test_multi_turn_constraints.py`, `test_six_reported_fixes.py` |
@@ -132,7 +133,7 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Recommendation diagnostics & content-based safe dish recommender | **working** | `test_recommendation_flow.py`, `test_recommender.py` |
 | Sandbox Demo Mode (`POST /auth/demo` + sandbox-only `simulate_daytime`) | **working** | `test_phase1_auth.py`, `test_failover_ratelimit_and_demo_clock.py` |
 | Rate limiting (`SlidingWindowLimiter`), failover (`FailoverLLMClient`), telemetry (`GET /metrics/summary`) | **working** | `test_failover_ratelimit_and_demo_clock.py`, `test_telemetry_and_metrics.py` |
-| Shared-link Group Ordering API (`/groups`, strictest diet + allergen union) | **working** | `test_group_ordering.py` (unauthenticated share-link endpoints by design; see ARCHITECTURE.md) |
+| Shared-link Group Ordering API (`/groups`, strictest diet + allergen union) | **working** | `test_group_ordering.py` (checks `status == "OPEN"` on join/add/checkout; unauthenticated share-link view/join/add by design, see ARCHITECTURE.md) |
 | Group Ordering UI (`/group`, `/group/[code]`) | **untested** | Implemented in `frontend/src/app/group/`; no automated frontend test |
 | Voice ordering (`en-IN` Web Speech API mic button) | **untested** | Implemented in `frontend/src/components/chat/ChatInput.tsx`; browser-only, no automated test |
 | Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **untested** | No automated frontend/E2E tests in this repo |
@@ -194,7 +195,7 @@ backend\.venv\Scripts\python.exe evals\run_evals.py --mode live --provider groq 
 - `I17`: transient `Gemini network error: Server disconnected without sending a response.` (`0` tool calls, `0` violations)
 - `H14`, `H15`, `H16` (`held_out_multi_turn`): clarification/specific check misses (`0` constraint violations)
 
-See [evals/failure_log.md](evals/failure_log.md) for the mock first-run failure (`I05`) and fix.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a real live-run agent bug and fix (`GeminiLLMClient` `"function"` role error), and [evals/failure_log.md](evals/failure_log.md) for the offline mock-planner failure log (`I05`).
 
 ---
 

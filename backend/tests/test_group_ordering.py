@@ -1,3 +1,4 @@
+from datetime import datetime
 import sys
 from pathlib import Path
 import anyio
@@ -11,6 +12,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.db.models import Base, Restaurant  # noqa: E402
 from app.db.session import make_engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.policy.rules import IST, set_eval_ist_override  # noqa: E402
 from seed.seed_db import seed_database  # noqa: E402
 
 
@@ -79,6 +81,26 @@ def test_group_ordering_enforces_strictest_diet_and_allergen_union(tmp_path):
                     )
                     assert good_add.status_code == 200
                     assert len(good_add.json()["items"]) == 1
+
+                    # Pin daytime IST so checkout open-hours check is deterministic
+                    set_eval_ist_override(datetime(2026, 12, 24, 13, 0, tzinfo=IST))
+                    try:
+                        co1 = await client.post(
+                            f"/groups/{code}/checkout",
+                            headers={"Authorization": f"Bearer {host_tok}"},
+                        )
+                        assert co1.status_code == 200
+                        assert co1.json()["ok"] is True
+
+                        # Second checkout on a LOCKED group must be rejected
+                        co2 = await client.post(
+                            f"/groups/{code}/checkout",
+                            headers={"Authorization": f"Bearer {host_tok}"},
+                        )
+                        assert co2.status_code == 400
+                        assert "no longer open" in co2.json()["detail"].lower()
+                    finally:
+                        set_eval_ist_override(None)
 
     anyio.run(_run)
     engine.dispose()

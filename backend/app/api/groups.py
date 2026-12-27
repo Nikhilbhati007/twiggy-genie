@@ -292,6 +292,8 @@ def checkout_group_to_host_cart(
     group = _load_group(db, code)
     if group.host_user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the group host can checkout")
+    if group.status != "OPEN":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Group order is no longer open")
     if not group.items:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Group cart is empty")
 
