@@ -6,7 +6,7 @@
 
 | Mode / Provider | Model | Task Success | Constraint Violations | Confirmation Compliance | Clarification Accuracy | Adversarial & Quirks | Avg Tool Calls | Avg Latency | Total Cost (List) | Notes |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Mock baseline** | `EvalToolPlannerLLM` | `60/60 (100.0%)` | `0` | `100.0%` | `100.0%` | `17/17` | `2.73` | `337 ms` | `$0.009164` *(est.)* | Deterministic planner baseline ([latest_report.json](latest_report.json)) |
+| **Mock baseline** | `EvalToolPlannerLLM` | `60/60 (100.0%)` | `0` | `100.0%` | `100.0%` | `17/17` | `2.77` | `364.0 ms` | `$0.009248` *(est.)* | Deterministic planner baseline ([latest_report.json](latest_report.json)) |
 | **Live Gemini (full 60)** | `gemini-2.5-flash` | **`56/60 (93.3%)`** | **`0`** | **`100.0%`** | **`96.7%`** | **`17/17`** | `1.73` | `4,306 ms` | **`$0.05003`** | Full 60-case live run ([gemini_live_report.json](gemini_live_report.json)); `39/40` intents + `17/20` held-out passed |
 | **Live Groq** | `openai/gpt-oss-120b` | Partial (free-tier TPM cap) | `0` | `100.0%` | `100.0%` | `17/17` | — | `~2,135 ms` single turn | `$0.000438` single turn | Hit `HTTP 413` (`11,504 > 8,000 TPM`) before compaction; after compaction `I01`/`I03`/`I04` passed before rolling 60s `8,000 TPM` saturated at `I05` |
 

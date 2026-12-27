@@ -148,7 +148,7 @@ def create_mcp_server(session_factory: sessionmaker[Session]) -> MCPServer:
 
     @mcp.tool(structured_output=True)
     def preview_order() -> PreviewOrderOutput:
-        """Create a 5-minute user-bound confirmation_id locked to cart items, prices, and delivery address. Returns required_acknowledgements (e.g. 'over_2000', 'over_budget')."""
+        """Create a 5-minute user-bound confirmation_id locked to cart items, prices, and delivery address. Returns required_acknowledgements (e.g. 'over_2000', 'budget_exceeded')."""
         with session_factory() as db:
             user = _require_user(db)
             data = order_service.preview_order(db, user)

@@ -134,9 +134,9 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Sandbox Demo Mode (`POST /auth/demo` + sandbox-only `simulate_daytime`) | **working** | `test_phase1_auth.py`, `test_failover_ratelimit_and_demo_clock.py` |
 | Rate limiting (`SlidingWindowLimiter`), failover (`FailoverLLMClient`), telemetry (`GET /metrics/summary`) | **working** | `test_failover_ratelimit_and_demo_clock.py`, `test_telemetry_and_metrics.py` |
 | Shared-link Group Ordering API (`/groups`, strictest diet + allergen union) | **working** | `test_group_ordering.py` (checks `status == "OPEN"` on join/add/checkout; unauthenticated share-link view/join/add by design, see ARCHITECTURE.md) |
-| Group Ordering UI (`/group`, `/group/[code]`) | **untested** | Implemented in `frontend/src/app/group/`; no automated frontend test |
-| Voice ordering (`en-IN` Web Speech API mic button) | **untested** | Implemented in `frontend/src/components/chat/ChatInput.tsx`; browser-only, no automated test |
-| Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **untested** | No automated frontend/E2E tests in this repo |
+| Group Ordering UI (`/group`, `/group/[code]`) | **partial (manual only)** | Implemented in `frontend/src/app/group/` and manually verified live; no automated frontend test |
+| Voice ordering (`en-IN` Web Speech API mic button) | **partial (manual only)** | Implemented in `frontend/src/components/chat/ChatInput.tsx` and manually verified live; browser-only, no automated test |
+| Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **partial (manual only)** | Manually verified end-to-end live (desktop & mobile) after key/DB rotation; no automated frontend/E2E tests in repo |
 | Live LLM eval — Gemini (`gemini-2.5-flash`, 60 cases) | **working** | `evals/gemini_live_report.json`: `56/60 (93.3%)`, `0` violations |
 | Live LLM eval — Groq (`openai/gpt-oss-120b`, 60 cases) | **partial** | Hit free-tier `8,000 TPM` limit around `I05`; see `evals/LIVE_BENCHMARK.md` |
 | Screenshots & 60–90s demo video | **missing** | Not yet added to repo |
