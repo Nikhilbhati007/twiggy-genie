@@ -65,7 +65,12 @@ Open `http://localhost:3000`.
 
 ## Test Logins
 
-No shared passwords are committed to this public repository. Reviewers can test instantly in either way:
+No passwords are committed to this public repository. Reviewer test accounts (passwords provided in the submission form):
+
+- `hellosigh123@gmail.com`
+- `eatterfood456@gmail.com`
+
+You can also test instantly without signing in:
 
 - **Web App (no signup):** Go to https://twiggy-genie-psi-ten.vercel.app/auth and click **Try Live Demo (No Signup)**. This calls `POST /auth/demo` and creates a fresh isolated `@demo.twiggy.local` sandbox account (`is_eval=true`) with simulated past orders and an optional **Sim 1 PM IST** toggle. That domain is blocked from `/auth/signup` and `/api/eval/token` (`403`).
 - **MCP / API reviewers:** Mint a fresh isolated user token via `POST /api/eval/token` (see below).
