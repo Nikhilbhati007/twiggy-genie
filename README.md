@@ -8,6 +8,7 @@ Users can discover food, manage a cart, preview orders, and track or cancel orde
 - **Frontend (Vercel):** https://twiggy-genie-psi-ten.vercel.app
 - **Backend API (Render):** https://twiggy-genie-backend-udxk.onrender.com (`/`, `/health`, `/docs`)
 - **MCP Endpoint (Streamable HTTP):** `https://twiggy-genie-backend-udxk.onrender.com/mcp`
+- **Demo Video (YouTube):** https://youtu.be/eT5pqBKmRUc
 
 > **Cold-start note:** The backend runs on Render's free tier and sleeps after idle time. The first request after sleeping can take ~30–50 seconds — open `/health` once before testing.
 
@@ -140,7 +141,7 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **partial (manual only)** | Manually verified end-to-end live (desktop & mobile) after key/DB rotation; no automated frontend/E2E tests in repo |
 | Live LLM eval — Gemini (`gemini-2.5-flash`, 60 cases) | **working** | `evals/gemini_live_report.json`: `56/60 (93.3%)`, `0` violations |
 | Live LLM eval — Groq (`openai/gpt-oss-120b`, 60 cases) | **partial** | Hit free-tier `8,000 TPM` limit around `I05`; see `evals/LIVE_BENCHMARK.md` |
-| Screenshots & 60–90s demo video | **missing** | Not yet added to repo |
+| Demo video & screenshots | **partial** | Demo video linked: https://youtu.be/eT5pqBKmRUc (static screenshots not yet committed to repo) |
 
 ---
 
