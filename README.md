@@ -65,7 +65,7 @@ erDiagram
 | Next.js + Tailwind web UI (`G1`, `G2`, `G3`) | **Implemented & verified** | `/auth`, `/profile`, `/` (live MCP tool timeline, backend-synced cart, usual order card, live mini order status), `/orders` (live tracking + cancel), `icon.svg`, form labels |
 | Hinglish support bonus | **Implemented & verified (offline)** | English/Hinglish allergen, budget, spice, clarification, and confirmation patterns |
 | Offline eval harness (`--mode mock`) | **Completed (baseline only)** | `60/60` deterministic planner baseline over real `/mcp` + DB (`0` violations, `17/17` adversarial checks) — **not a real LLM score** |
-| **Live LLM eval (`--mode live`)** | **Pending (requires API key)** | Run `evals/run_evals.py --mode live` with your `GEMINI_API_KEY` or `GROQ_API_KEY` |
+| **Live LLM eval (`--mode live`)** | **Completed (`gemini-2.5-flash`)** | **`56/60 (93.3%)`**, `0` constraint violations, `100.0%` confirmation compliance, `96.7%` clarification accuracy, `17/17` adversarial, `$0.05003` total ([LIVE_BENCHMARK.md](evals/LIVE_BENCHMARK.md)) |
 | **Cloud hosting (Neon, Render, Vercel)** | **Deployed & live** | Neon Postgres (`aws-us-east-1`), Render FastAPI + `/mcp`, Vercel Next.js frontend |
 | **Screenshots & demo video** | **Pending** | Capture after live LLM key + hosted deployment are connected |
 | Voice & group ordering | **Deferred** | Intentionally deferred until live eval & deployment are complete |
