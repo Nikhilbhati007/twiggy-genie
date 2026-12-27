@@ -66,10 +66,11 @@ Open `http://localhost:3000`.
 
 ## Test Logins
 
-No passwords are committed to this public repository. Reviewer test accounts (passwords provided in the submission form):
+Dedicated throwaway reviewer-only account (do not reuse this password elsewhere):
 
-- `hellosigh123@gmail.com`
-- `eatterfood456@gmail.com`
+| Email | Password | Profile |
+| :--- | :--- | :--- |
+| `eatterfood456@gmail.com` | `123456` | Pune, `veg`, allergens: `egg`, budget: `₹500` |
 
 You can also test instantly without signing in:
 
