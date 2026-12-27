@@ -1,5 +1,7 @@
 # Twiggy Genie
 
+[![CI](https://github.com/Nikhilbhati007/twiggy-genie/actions/workflows/ci.yml/badge.svg)](https://github.com/Nikhilbhati007/twiggy-genie/actions/workflows/ci.yml)
+
 **Twiggy Genie** is an AI-powered food-ordering web app and MCP server built with FastAPI, Python MCP SDK v2 (`mcp>=2,<3`), Next.js, and Postgres (Neon) / SQLite.  
 Users can discover food, manage a cart, preview orders, and track or cancel orders in English or Hinglish — either through the Genie chat UI or from any Streamable HTTP MCP client. The AI suggests actions, while deterministic Python and database rules enforce diet, allergen, budget, open-hours, and confirmation safety.
 
@@ -142,7 +144,7 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 | Next.js web UI (`/`, `/auth`, `/explore`, `/favourites`, `/orders`, `/profile`, `/monitoring`) | **partial (manual only)** | Manually verified end-to-end live (desktop & mobile) after key/DB rotation; no automated frontend/E2E tests in repo |
 | Live LLM eval — Gemini (`gemini-2.5-flash`, 60 cases) | **working** | `evals/gemini_live_report.json`: `56/60 (93.3%)`, `0` violations |
 | Live LLM eval — Groq (`openai/gpt-oss-120b`, 60 cases) | **partial** | Hit free-tier `8,000 TPM` limit around `I05`; see `evals/LIVE_BENCHMARK.md` |
-| Demo video & screenshots | **partial** | Demo video linked: https://youtu.be/eT5pqBKmRUc (static screenshots not yet committed to repo) |
+| Demo video & screenshots | **partial** | Demo video linked (https://youtu.be/eT5pqBKmRUc) and MCP Inspector screenshots committed under `docs/screenshots/`; web UI dashboard/cart/tracking screenshots not yet added |
 
 ---
 
@@ -205,3 +207,29 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for a real live-run agent bug and fix (`G
 
 - **Backend:** Render Blueprint ([render.yaml](render.yaml)) or container ([backend/Dockerfile](backend/Dockerfile) / [backend/Procfile](backend/Procfile)) with Neon Postgres.
 - **Frontend:** Vercel project rooted at `frontend/` with `NEXT_PUBLIC_API_URL` pointing at the backend URL.
+- **CI:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `pytest -v backend/tests/` on every push and pull request to `main`.
+
+---
+
+## Screenshots & Demo Video
+
+- **Demo Video (YouTube):** https://youtu.be/eT5pqBKmRUc
+- **MCP Inspector connected to live Render `/mcp`:**
+
+![MCP Inspector connected to Twiggy Genie](docs/screenshots/mcp-inspector-connected.png)
+
+- **`search_restaurants` typed tool schema in MCP Inspector:**
+
+![MCP Inspector search_restaurants tool](docs/screenshots/mcp-inspector-search.png)
+
+---
+
+## Known Limitations & Security Notes
+
+- **Simulated demo only:** Uses synthetic dataset records (no real restaurants, payments, or customer PII). There is no formal privacy or data-retention policy — do not enter real personal information.
+- **Open `/api/eval/token` endpoint:** Intentionally open when `EVAL_ADMIN_SECRET` is unset so evaluators can mint isolated test tokens. Set `EVAL_ADMIN_SECRET` to restrict it outside grading.
+- **Single-instance in-memory state:** `SlidingWindowLimiter` (per-IP/per-user rate limiting) and `SessionStore` (Genie chat state) live in process memory, reset on restart, and are not shared across multiple workers.
+- **External MCP trust boundary:** Inside Genie, Python blocks `place_order` until a separate confirmation turn. Direct external MCP clients without `elicitation` support can call `preview_order` and `place_order` back-to-back without human approval.
+- **Unauthenticated share-link group endpoints:** `GET /groups/{code}`, `/join`, and `/items` require no login by design so friends can join via link; only the host can create or check out a group order.
+- **Public reviewer login:** `eatterfood456@gmail.com` uses a throwaway password strictly for reviewing this demo. Do not reuse passwords or put personal credentials in the repo.
+- **Render free-tier cold start:** Sleeps after idle time (~30–50s wake on the first request).
