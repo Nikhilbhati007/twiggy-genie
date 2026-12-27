@@ -141,12 +141,11 @@ Only features backed by code **and** an automated test in `backend/tests/` are m
 
 ## AI Usage Log
 
-*Please fill in truthfully before submitting (left blank so nothing is guessed):*
-
 | Tool / Model | What it did | What I checked / verified myself |
 | :--- | :--- | :--- |
-| `[FILL IN: e.g. AI coding assistant name]` | `[FILL IN: which files/tasks it helped with]` | `[FILL IN: what you read, tested, or changed by hand]` |
-| `[FILL IN: e.g. Gemini / Groq runtime APIs]` | `[FILL IN: Genie runtime LLM calls & evals]` | `[FILL IN: how you verified safety & output]` |
+| **Antigravity (coding assistant)** | Helped scaffold and edit the FastAPI backend, MCP server, Next.js frontend, tests, deployment config, and docs | Ran `pytest` (`44 passed`), `check_live.py` (`5/5`), live `verify_mcp_remote.py`, live MCP Inspector (`search_restaurants`), and end-to-end live app checks on desktop & mobile |
+| **Claude & ChatGPT** | Code review, security/safety critique, UI/architecture recommendations, and submission review | Fixed reported bugs (auth/signup guard, confirmation gate, group checkout `OPEN` check, doc accuracy), re-tested, and rotated Neon DB password & API keys |
+| **Google Gemini (`gemini-2.5-flash`) & Groq (`openai/gpt-oss-120b`)** | Runtime LLM tool-calling in Genie and live eval benchmarks (`56/60` Gemini, partial Groq due to free-tier TPM limit) | Reviewed live eval reports for `0` allergen/diet violations, kept mock vs. live results separate, and verified rotated live key end-to-end |
 
 ---
 
