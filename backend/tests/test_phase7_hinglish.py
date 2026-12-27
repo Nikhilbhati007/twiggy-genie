@@ -32,9 +32,18 @@ def test_hinglish_constraint_extraction():
         "peanut",
         "dairy",
     ]
+    assert extract_allergens_from_text("anda nahi chahiye") == ["egg"]
+    assert set(extract_allergens_from_text("Mujhe peanut aur soy se allergy hai")) == {"peanut", "soy"}
     assert extract_budget_from_text("350 ke andar veg thali") == 350
+    assert extract_budget_from_text("₹250 se kam kuch spicy") == 250
+    assert extract_budget_from_text("300 ke neeche dosa") == 300
     assert is_spicy_request("kuch teekha aur chatpata") is True
     assert is_confirmation_reply("haanji, order kar do") is True
+    assert is_confirmation_reply("haan ji") is True
+    assert is_confirmation_reply("order kar dijiye") is True
+    assert is_confirmation_reply("theek hai, kar do") is True
+    assert is_confirmation_reply("abhi mat karo") is False
+    assert is_confirmation_reply("haan ji par naan hata do") is False
 
 
 def test_hinglish_multi_turn_order_end_to_end(tmp_path):

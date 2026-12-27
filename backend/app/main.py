@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.commerce import router as commerce_router
+from app.api.groups import router as groups_router
 from app.api.metrics import router as metrics_router
 from app.config import settings
 from app.db.session import SessionLocal, get_db, init_db
@@ -48,6 +49,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(commerce_router)
     app.include_router(chat_router)
+    app.include_router(groups_router)
     app.include_router(metrics_router)
 
     @app.middleware("http")

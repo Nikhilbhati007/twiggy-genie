@@ -13,6 +13,7 @@ import {
   IconReceipt,
   IconSettings,
   IconUser,
+  IconUsers,
   IconX,
 } from "@/components/ui/Icons";
 import { logout, UserProfile } from "@/lib/api";
@@ -115,6 +116,7 @@ export function Sidebar({
           {navItem("/", "Chat", <IconChat />, true)}
           {navItem("/explore", "Explore Restaurants", <IconCompass />)}
           {navItem("/orders", "Your Orders", <IconReceipt />)}
+          {navItem("/group", "Group Order", <IconUsers />)}
           {navItem("/favourites", "Favourites", <IconHeart />)}
         </div>
 

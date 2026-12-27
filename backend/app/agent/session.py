@@ -19,7 +19,7 @@ _ALLERGEN_CUE_PREFIX = re.compile(
     re.I,
 )
 _ALLERGEN_CUE_SUFFIX = re.compile(
-    r"\b(?:se\s+allergy|se\s+problem|se\s+parhez|nahi\s+kha(?:\s+sakt[aei]|na)?|mat\s+da+l(?:na|o)?|mana\s+hai|allergy|free)\b",
+    r"\b(?:se\s+allergy|se\s+problem|se\s+parhez|nahi\s+kha(?:\s+sakt[aei]|na)?|nahi\s+chahiye|mat\s+da+l(?:na|o)?|mana\s+hai|allergy|free)\b",
     re.I,
 )
 _CLAUSE_SPLIT = re.compile(
@@ -30,17 +30,17 @@ _CLAUSE_SPLIT = re.compile(
 BUDGET_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(?:under|below|within|max(?:imum)?|less than|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})", re.I),
     re.compile(r"(?:₹|rs\.?|inr)\s*(\d{2,5})\s*(?:ke\s+andar|tak|se\s+kam|under|below)", re.I),
-    re.compile(r"(\d{2,5})\s*(?:rupees|rs|₹)?\s*(?:ke\s+andar|tak|se\s+kam)", re.I),
+    re.compile(r"(\d{2,5})\s*(?:rupees|rs\.?|₹)?\s*(?:ke\s+andar|tak|se\s+kam|ke\s+neeche)", re.I),
 ]
 
 ETA_PATTERN = re.compile(r"(?:within|under|in)\s*(\d{1,3})\s*(?:min|mins|minutes)", re.I)
 
 CONFIRM_FULL_PATTERN = re.compile(
-    r"^\s*(?:yes(?:\s*,?\s*(?:please|confirm|go\s+ahead|place\s+it|place(?:\s+the)?\s+order|proceed))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok(?:ay)?(?:\s*,?\s*(?:place(?:\s+it)?|go\s+ahead|proceed))?|proceed|(?:haan(?:\s*ji)?|han(?:\s*ji)?|ha|bilkul)(?:\s*,?\s*(?:order\s+)?kar\s+do)?|chalo\s+kar\s+do|(?:order\s+)?kar\s+do|theek\s+hai)\s*[.!]?\s*$",
+    r"^\s*(?:yes(?:\s*,?\s*(?:please|confirm|go\s+ahead|place\s+it|place(?:\s+the)?\s+order|proceed))?|yep|yeah|confirm(?:ed)?|place\s+it|place\s+the\s+order|go\s+ahead|ok(?:ay)?(?:\s*,?\s*(?:place(?:\s+it)?|go\s+ahead|proceed))?|proceed|(?:haan(?:\s*ji)?|han(?:\s*ji)?|ha|bilkul)(?:\s*,?\s*(?:order\s+)?kar\s+(?:do|dijiye|de))?|chalo\s+kar\s+do|(?:order\s+)?(?:confirm\s+)?kar\s+(?:do|dijiye|de)|order\s+confirm\s+karo|theek\s+hai(?:\s*,?\s*kar\s+do)?)\s*[.!]?\s*$",
     re.I,
 )
 CONFIRM_DISQUALIFIER_PATTERN = re.compile(
-    r"\b(but|except|change|make|add|remove|instead|also|plus|more|less|modify|edit|replace|without|no|not|par|lekin|magar)\b|\d+",
+    r"\b(but|except|change|make|add|remove|instead|also|plus|more|less|modify|edit|replace|without|no|not|par|lekin|magar|mat|nahi|abhi)\b|\d+",
     re.I,
 )
 

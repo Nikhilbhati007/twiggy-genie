@@ -315,6 +315,84 @@ export interface MetricsSummary {
 
 export const getMetricsSummary = () => apiFetch<MetricsSummary>("/metrics/summary");
 
+export interface GroupOrderView {
+  code: string;
+  share_path: string;
+  host_user_id: number;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  open_hours: string;
+  status: string;
+  effective_diet: string;
+  effective_allergens: string[];
+  members: Array<{ id: number; name: string; diet: string; allergens: string[] }>;
+  items: Array<{
+    id: number;
+    dish_id: string;
+    name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+    added_by: string;
+    allowed: boolean;
+    blocked_reason: string | null;
+  }>;
+  conflicts: string[];
+  total: number;
+  menu: DishSummary[];
+}
+
+export const createGroupOrder = (restaurant_id: string, host_name: string) =>
+  apiFetch<GroupOrderView>("/groups", {
+    method: "POST",
+    body: JSON.stringify({ restaurant_id, host_name, simulate_daytime: getDemoDaytime() }),
+  });
+
+export async function getGroupOrder(code: string): Promise<GroupOrderView> {
+  const qs = getDemoDaytime() ? "?simulate_daytime=true" : "";
+  const res = await fetch(`${API_BASE}/groups/${encodeURIComponent(code)}${qs}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.detail || `Group not found (${res.status})`);
+  return data as GroupOrderView;
+}
+
+export async function joinGroupOrder(
+  code: string,
+  payload: { name: string; diet: string; allergens: string[] }
+): Promise<GroupOrderView> {
+  const res = await fetch(`${API_BASE}/groups/${encodeURIComponent(code)}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.detail || `Could not join group (${res.status})`);
+  return data as GroupOrderView;
+}
+
+export async function addGroupOrderItem(
+  code: string,
+  payload: { dish_id: string; quantity: number; added_by: string }
+): Promise<GroupOrderView> {
+  const res = await fetch(`${API_BASE}/groups/${encodeURIComponent(code)}/items`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, simulate_daytime: getDemoDaytime() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.detail?.reason || data?.detail || `Could not add item (${res.status})`);
+  }
+  return data as GroupOrderView;
+}
+
+export const checkoutGroupOrder = (code: string) =>
+  apiFetch<{ ok: boolean; group_code: string; cart: CartView }>(
+    `/groups/${encodeURIComponent(code)}/checkout`,
+    { method: "POST", body: JSON.stringify({ simulate_daytime: getDemoDaytime() }) }
+  );
+
 export const getRestaurants = (params?: {
   query?: string;
   cuisine?: string;

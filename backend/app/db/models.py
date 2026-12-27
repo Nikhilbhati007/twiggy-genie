@@ -190,3 +190,53 @@ class TelemetryEvent(Base):
     cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
 
+
+class GroupOrder(Base):
+    __tablename__ = "group_orders"
+
+    code: Mapped[str] = mapped_column(String(24), primary_key=True)
+    host_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    restaurant: Mapped["Restaurant"] = relationship()
+    members: Mapped[list["GroupMember"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan", order_by="GroupMember.id"
+    )
+    items: Mapped[list["GroupCartItem"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan", order_by="GroupCartItem.id"
+    )
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_orders.code", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    diet: Mapped[str] = mapped_column(String(16), nullable=False, default="veg")
+    allergens: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    group: Mapped["GroupOrder"] = relationship(back_populates="members")
+
+
+class GroupCartItem(Base):
+    __tablename__ = "group_cart_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_orders.code", ondelete="CASCADE"), nullable=False, index=True
+    )
+    added_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    group: Mapped["GroupOrder"] = relationship(back_populates="items")
+    dish: Mapped["Dish"] = relationship()
+

@@ -1,6 +1,18 @@
 "use client";
 
-import { IconSend } from "@/components/ui/Icons";
+import { useEffect, useRef, useState } from "react";
+import { IconMic, IconSend } from "@/components/ui/Icons";
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((ev: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 interface ChatInputProps {
   value: string;
@@ -17,9 +29,76 @@ export function ChatInput({
   disabled = false,
   sending = false,
 }: ChatInputProps) {
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recRef.current?.stop();
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+  }, []);
+
+  function toggleVoice() {
+    if (listening && recRef.current) {
+      recRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const w = typeof window !== "undefined" ? (window as unknown as Record<string, unknown>) : null;
+    const Ctor = (w?.SpeechRecognition || w?.webkitSpeechRecognition) as
+      | (new () => SpeechRecognitionLike)
+      | undefined;
+    if (!Ctor) {
+      setVoiceNote("Voice input requires Chrome, Edge, or Safari with Speech Recognition.");
+      return;
+    }
+
+    try {
+      setVoiceNote(null);
+      const rec = new Ctor();
+      rec.lang = "en-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = 0; i < ev.results.length; i += 1) {
+          parts.push(ev.results[i][0].transcript);
+        }
+        onChange(parts.join(" ").trim());
+      };
+      rec.onerror = (ev) => {
+        setListening(false);
+        setVoiceNote(
+          ev.error === "not-allowed"
+            ? "Microphone permission was denied."
+            : `Voice error: ${ev.error}`
+        );
+      };
+      rec.onend = () => {
+        setListening(false);
+      };
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setVoiceNote("Could not start microphone capture.");
+    }
+  }
+
   function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!value.trim() || disabled || sending) return;
+    if (listening && recRef.current) {
+      recRef.current.stop();
+      setListening(false);
+    }
+    setVoiceNote(null);
     onSubmit(value);
   }
 
@@ -39,9 +118,27 @@ export function ChatInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
-          placeholder="Ask Genie for a meal, cuisine, spice level, or budget (English or Hinglish)…"
+          placeholder={
+            listening
+              ? "Listening (English / Hinglish)… speak now"
+              : "Ask Genie for a meal, cuisine, spice level, or budget (English or Hinglish)…"
+          }
           className="min-w-0 flex-1 bg-transparent px-2 text-sm text-ink placeholder:text-ink-secondary focus:outline-none disabled:opacity-50"
         />
+        <button
+          type="button"
+          onClick={toggleVoice}
+          disabled={disabled || sending}
+          aria-label={listening ? "Stop voice input" : "Start voice input"}
+          title={listening ? "Stop listening" : "Voice order (en-IN / Hinglish)"}
+          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-40 ${
+            listening
+              ? "animate-pulse border-accent bg-accent text-white"
+              : "border-surface-border bg-white text-ink-secondary hover:border-brand/40 hover:text-brand"
+          }`}
+        >
+          <IconMic className="h-4 w-4" />
+        </button>
         <button
           type="submit"
           disabled={disabled || sending || !value.trim()}
@@ -52,9 +149,15 @@ export function ChatInput({
           <IconSend className="h-3.5 w-3.5" />
         </button>
       </form>
-      <p className="mx-auto mt-1.5 max-w-3xl text-center text-[10px] text-ink-subtle">
-        Genie validates every item against your diet, allergens, budget, and IST open hours before adding to cart.
-      </p>
+      {voiceNote ? (
+        <p className="mx-auto mt-1.5 max-w-3xl text-center text-[10px] font-medium text-accent">
+          {voiceNote}
+        </p>
+      ) : (
+        <p className="mx-auto mt-1.5 max-w-3xl text-center text-[10px] text-ink-subtle">
+          Type or speak (en-IN) — Genie validates every item against your diet, allergens, budget, and IST open hours before adding to cart.
+        </p>
+      )}
     </div>
   );
 }

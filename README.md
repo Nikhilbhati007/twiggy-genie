@@ -80,6 +80,8 @@ erDiagram
 4. **Live `GENIE ACTIVITY` MCP Tool Timeline**: Streams every MCP call with status, args, expandable JSON output, and real per-tool `duration_ms`.
 5. **Observability & `/monitoring` Dashboard**: `X-Request-ID` request tracing, structured JSON telemetry (`telemetry_events`), user-isolated `GET /metrics/summary`, LLM token/cost breakdown, and automatic **Groq ↔ Gemini failover** on `429`/`503`.
 6. **Content-Based Safe Dish Recommender**: Weighted ranking (rating, cuisine affinity, budget fit, spice alignment, ETA) applied strictly *after* hard diet/allergen/open-hours filtering, surfacing `match_reason` badges on dish cards.
+7. **Voice Ordering (`en-IN` / Hinglish)**: Browser Web Speech API mic button inside the chat composer feeding straight into the exact same Genie + policy + confirmation gate.
+8. **Shared-Link Group Ordering (`/group` & `/group/[code]`)**: Create a shareable group cart where friends join without signing up; enforces the **strictest diet intersection** and **union of all member allergens** before transferring verified items to the host's cart for standard preview & confirmation.
 
 ---
 
